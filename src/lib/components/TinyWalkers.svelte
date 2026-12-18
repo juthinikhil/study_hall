@@ -10,16 +10,19 @@
 		targetX: number;
 		targetY: number;
 		facing: 1 | -1;
-		hoodie: string;
+		jacket: string;
+		pants: string;
 		hair: string;
 		skin: string;
 		following: boolean;
 		stepPhase: number;
 	}
 
-	const HOODIES = ['#EA580C', '#2563EB', '#059669', '#7C3AED', '#DC2626', '#0891B2'];
-	const HAIRS = ['#1C1917', '#3F2718', '#0F172A', '#57321A', '#292524', '#1E293B'];
-	const SKINS = ['#FFDBAC', '#F1C27D', '#E0AC69', '#C68642', '#F1C27D', '#FFDBAC'];
+	// Bold flat-vector palette inspired by @deekaymotion characters
+	const JACKETS = ['#FF5A36', '#2F6BFF', '#10B981', '#8B5CF6', '#F59E0B', '#EC4899'];
+	const PANTS = ['#1E293B', '#0F172A', '#334155', '#1E1B4B', '#18181B', '#27272A'];
+	const HAIRS = ['#111827', '#27272A', '#451A03', '#1E293B', '#3B0764', '#0C0A09'];
+	const SKINS = ['#FFE0BD', '#F1C27D', '#E0AC69', '#C68642', '#FFD6A5', '#F1C27D'];
 
 	let walkers = $state<Walker[]>([]);
 	let mouseX = -9999;
@@ -30,7 +33,7 @@
 	function randomTarget(w: number, h: number) {
 		return {
 			x: 40 + Math.random() * Math.max(200, w - 80),
-			y: 80 + Math.random() * Math.max(200, h - 120)
+			y: 90 + Math.random() * Math.max(200, h - 180)
 		};
 	}
 
@@ -39,7 +42,7 @@
 
 		const w = window.innerWidth;
 		const h = window.innerHeight;
-		const count = w < 640 ? 3 : 6;
+		const count = w < 640 ? 3 : 5;
 
 		walkers = Array.from({ length: count }, (_, id) => {
 			const start = randomTarget(w, h);
@@ -53,7 +56,8 @@
 				targetX: next.x,
 				targetY: next.y,
 				facing: next.x >= start.x ? 1 : -1,
-				hoodie: HOODIES[id % HOODIES.length],
+				jacket: JACKETS[id % JACKETS.length],
+				pants: PANTS[id % PANTS.length],
 				hair: HAIRS[id % HAIRS.length],
 				skin: SKINS[id % SKINS.length],
 				following: false,
@@ -83,19 +87,19 @@
 			for (const wk of walkers) {
 				let tx = wk.targetX;
 				let ty = wk.targetY;
-				let speed = 38;
+				let speed = 42;
 				let isFollowing = false;
 
 				if (activeMouse) {
 					const dxm = mouseX - wk.x;
 					const dym = mouseY - wk.y;
 					const distM = Math.hypot(dxm, dym);
-					if (distM < 210) {
+					if (distM < 220) {
 						isFollowing = true;
-						if (distM > 28) {
+						if (distM > 32) {
 							tx = mouseX;
 							ty = mouseY;
-							speed = 88;
+							speed = 96;
 						} else {
 							tx = wk.x;
 							ty = wk.y;
@@ -119,19 +123,18 @@
 				if (dist > 2 && speed > 0) {
 					const desiredVx = (dx / dist) * speed;
 					const desiredVy = (dy / dist) * speed;
-					wk.vx += (desiredVx - wk.vx) * 0.08;
-					wk.vy += (desiredVy - wk.vy) * 0.08;
+					wk.vx += (desiredVx - wk.vx) * 0.085;
+					wk.vy += (desiredVy - wk.vy) * 0.085;
 					wk.x += wk.vx * dt;
 					wk.y += wk.vy * dt;
 					if (Math.abs(wk.vx) > 2) wk.facing = wk.vx >= 0 ? 1 : -1;
-					wk.stepPhase += dt * (isFollowing ? 14 : 8);
+					wk.stepPhase += dt * (isFollowing ? 15 : 9);
 				} else {
-					wk.vx *= 0.85;
-					wk.vy *= 0.85;
+					wk.vx *= 0.84;
+					wk.vy *= 0.84;
 				}
 			}
 
-			// Trigger fine-grained Svelte 5 update
 			walkers = walkers;
 			rafId = requestAnimationFrame(tick);
 		};
@@ -148,31 +151,87 @@
 
 <div class="pointer-events-none fixed inset-0 z-30 overflow-hidden" aria-hidden="true">
 	{#each walkers as wk (wk.id)}
-		{@const bob = Math.abs(Math.sin(wk.stepPhase)) * (wk.following ? 2.5 : 1.5)}
+		{@const swing = Math.sin(wk.stepPhase)}
+		{@const bounce = Math.abs(swing) * (wk.following ? 3.2 : 1.9)}
+		{@const stretchY = 1 + Math.abs(swing) * 0.055}
+		{@const stretchX = 1 / Math.sqrt(stretchY)}
+		{@const lean = wk.following ? 7 : 2.5}
 		<div
 			class="absolute top-0 left-0 will-change-transform"
-			style="transform: translate3d({wk.x - 10}px, {wk.y - 16}px, 0);"
+			style="transform: translate3d({wk.x - 16}px, {wk.y - 30}px, 0);"
 		>
-			<svg width="20" height="26" viewBox="0 0 20 26" class="overflow-visible">
-				<!-- Soft ground shadow -->
-				<ellipse cx="10" cy="23" rx="5.5" ry="2" fill="rgba(0,0,0,0.14)" />
-				<g transform="translate(10, {12 - bob}) scale({wk.facing}, 1) translate(-10, -12)">
-					<!-- Tiny walking legs -->
-					<rect x="7" y="17" width="2.4" height="5.5" rx="1.2" fill="#334155" transform="rotate({Math.sin(wk.stepPhase) * 20} 8.2 17)" />
-					<rect x="10.6" y="17" width="2.4" height="5.5" rx="1.2" fill="#334155" transform="rotate({-Math.sin(wk.stepPhase) * 20} 11.8 17)" />
-					<!-- Hoodie torso -->
-					<rect x="5" y="10.5" width="10" height="8" rx="4" fill={wk.hoodie} />
-					<!-- Head -->
-					<circle cx="10" cy="6.8" r="4.8" fill={wk.skin} stroke="rgba(255,255,255,0.8)" stroke-width="0.6" />
-					<!-- Hair cap -->
-					<path d="M 5.4 6.2 A 4.8 4.8 0 0 1 14.6 6.2 C 14 3.2 6 3.2 5.4 6.2 Z" fill={wk.hair} />
-					<!-- Cute eyes -->
-					<circle cx="11.6" cy="7.2" r="0.7" fill="#0F172A" />
-					<circle cx="8.9" cy="7.2" r="0.7" fill="#0F172A" />
+			<!-- DeeKayMotion-inspired flat-vector pill character -->
+			<svg width="32" height="38" viewBox="0 0 32 38" class="overflow-visible">
+				<!-- Soft elliptical shadow reacting to bounce -->
+				<ellipse cx="16" cy="34.5" rx={7.5 - bounce * 0.45} ry="2.2" fill="rgba(9,9,11,0.16)" />
+				<g
+					transform="translate(16, {24 - bounce}) scale({wk.facing * stretchX}, {stretchY}) rotate({lean}) translate(-16, -24)"
+				>
+					<!-- Back rubber-hose arm -->
+					<path
+						d="M 13 18 Q {10 - swing * 3.2} 22 {11 - swing * 5} 26"
+						fill="none"
+						stroke="#09090B"
+						stroke-width="2.6"
+						stroke-linecap="round"
+					/>
+					<!-- Back leg + rounded shoe -->
+					<path
+						d="M 14.5 25 L {14.5 - swing * 4.5} 32.5"
+						fill="none"
+						stroke={wk.pants}
+						stroke-width="3.4"
+						stroke-linecap="round"
+					/>
+					<circle cx={15.2 - swing * 4.5} cy="33" r="1.8" fill="#09090B" />
+					<!-- Front leg + rounded shoe -->
+					<path
+						d="M 17.5 25 L {17.5 + swing * 4.5} 32.5"
+						fill="none"
+						stroke={wk.pants}
+						stroke-width="3.4"
+						stroke-linecap="round"
+					/>
+					<circle cx={18.2 + swing * 4.5} cy="33" r="1.8" fill="#09090B" />
+					<!-- Oversized bold capsule jacket torso -->
+					<rect
+						x="10.5"
+						y="14"
+						width="11"
+						height="12"
+						rx="5.5"
+						fill={wk.jacket}
+						stroke="#09090B"
+						stroke-width="1.6"
+					/>
+					<!-- Tiny flat backpack/collar highlight -->
+					<line x1="13" y1="17" x2="19" y2="17" stroke="rgba(255,255,255,0.4)" stroke-width="1.4" stroke-linecap="round" />
+					<!-- Front swinging arm -->
+					<path
+						d="M 19 18 Q {22 + swing * 3.4} 22 {21 + swing * 5.2} 26"
+						fill="none"
+						stroke="#09090B"
+						stroke-width="2.6"
+						stroke-linecap="round"
+					/>
+					<!-- Minimal rounded head with bold ink outline -->
+					<circle cx="16" cy="9.2" r="5.6" fill={wk.skin} stroke="#09090B" stroke-width="1.6" />
+					<!-- Flat graphic hair swoosh -->
+					<path
+						d="M 10.6 8.4 C 10.4 3.2, 20.6 2.8, 21.4 7.8 C 19.2 6.2, 13.6 6.4, 10.6 8.4 Z"
+						fill={wk.hair}
+						stroke="#09090B"
+						stroke-width="1.1"
+						stroke-linejoin="round"
+					/>
+					<!-- Iconic minimal dot eyes -->
+					<circle cx="17.8" cy="9.8" r="1" fill="#09090B" />
+					<circle cx="14.5" cy="9.8" r="0.9" fill="#09090B" />
+					<!-- Tiny rosy cheek -->
+					<circle cx="19.2" cy="11.2" r="1.1" fill="#FF7B54" opacity="0.55" />
 				</g>
 				{#if wk.following}
-					<!-- Tiny curious heart/sparkle dot when following mouse -->
-					<circle cx="15" cy="1.5" r="2" fill="#EA580C" opacity="0.9" />
+					<circle cx="24.5" cy="4.5" r="2.5" fill="#FF5A36" stroke="#09090B" stroke-width="1" />
 				{/if}
 			</svg>
 		</div>

@@ -27,6 +27,35 @@
 
 	let selectedSeatObj = $derived(selectedSeatId ? seats.find((s) => s.id === selectedSeatId) ?? null : null);
 
+	/**
+	 * Obstacle-free Manhattan aisle path from Study Hall Entry Door (395, 974)
+	 * through bottom walkway (y=948) and the nearest vertical open aisle:
+	 *   Aisle 1: x=150 (Wing A & Pod 1 left)
+	 *   Aisle 2: x=319 (Pod 1 right & Pod 2 left)
+	 *   Aisle 3: x=505 (Pod 2 right & Pod 3 left)
+	 *   Aisle 4: x=700 (Pod 3 right & Wing C)
+	 */
+	function buildAisleWalkPath(seat: SeatLive): string {
+		const tx = seat.x + seat.w / 2;
+		const ty = seat.y + seat.h / 2;
+		let aisleX = 319;
+		if (seat.zone === 'wing-a') {
+			aisleX = 150;
+		} else if (seat.zone === 'wing-c') {
+			aisleX = 700;
+		} else if (tx < 228) {
+			aisleX = 150;
+		} else if (tx < 414) {
+			aisleX = 319;
+		} else if (tx < 600) {
+			aisleX = 505;
+		} else {
+			aisleX = 700;
+		}
+		// Entry door -> inside bottom walkway -> open vertical aisle -> step into desk
+		return `M 395 974 L 395 948 L ${aisleX} 948 L ${aisleX} ${ty} L ${tx} ${ty}`;
+	}
+
 	const HALL_PLANTS = [
 		{ x: 64, y: 60 },
 		{ x: 804, y: 60 },
@@ -560,27 +589,29 @@
 						</g>
 					{/each}
 
-					<!-- Walking-In Student Path & Animated Avatar when a desk is selected -->
+					<!-- Walking-In Student Path & Animated Avatar routed along real open aisles -->
 					{#if selectedSeatObj}
-						{@const tx = selectedSeatObj.x + selectedSeatObj.w / 2}
-						{@const ty = selectedSeatObj.y + selectedSeatObj.h / 2}
-						{@const walkPath = `M 395 972 L 395 ${Math.max(415, ty)} L ${tx} ${ty}`}
+						{@const walkPath = buildAisleWalkPath(selectedSeatObj)}
 						{#key selectedSeatObj.id}
 							<path
 								d={walkPath}
 								fill="none"
 								stroke="#EA580C"
-								stroke-width="2"
-								stroke-dasharray="5 5"
-								opacity="0.7"
+								stroke-width="2.6"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								stroke-dasharray="6 6"
+								opacity="0.88"
 								pointer-events="none"
-							/>
+							>
+								<animate attributeName="stroke-dashoffset" from="24" to="0" dur="0.9s" repeatCount="indefinite" />
+							</path>
 							<g pointer-events="none">
-								<circle r="7" fill="#EA580C" stroke="#FFFFFF" stroke-width="2">
-									<animateMotion dur="1.4s" fill="freeze" path={walkPath} />
+								<circle r="7.5" fill="#EA580C" stroke="#FFFFFF" stroke-width="2">
+									<animateMotion dur="1.7s" fill="freeze" path={walkPath} calcMode="linear" />
 								</circle>
-								<circle r="2.6" fill="#FFDBAC">
-									<animateMotion dur="1.4s" fill="freeze" path={walkPath} />
+								<circle r="2.8" fill="#FFDBAC">
+									<animateMotion dur="1.7s" fill="freeze" path={walkPath} calcMode="linear" />
 								</circle>
 							</g>
 						{/key}

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { fly, slide } from 'svelte/transition';
 	import TinyWalkers from '#lib/components/TinyWalkers.svelte';
+	import TinyPuppy from '#lib/components/TinyPuppy.svelte';
 	import {
 		BookOpen,
 		LayoutGrid,
@@ -221,6 +222,7 @@
 	</main>
 
 	<TinyWalkers />
+	<TinyPuppy />
 
 	<footer
 		class="th-card border-t py-7 text-xs"

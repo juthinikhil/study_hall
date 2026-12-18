@@ -5,6 +5,7 @@
 	import CameraScanner from '../src/lib/components/CameraScanner.svelte';
 	import FloorPlan, { type SeatLive } from '../src/lib/components/FloorPlan.svelte';
 	import TinyWalkers from '../src/lib/components/TinyWalkers.svelte';
+	import TinyPuppy from '../src/lib/components/TinyPuppy.svelte';
 	import {
 		PLANS,
 		SEATS,
@@ -1293,6 +1294,7 @@
 
 	<main class="flex-1">
 		<TinyWalkers />
+		<TinyPuppy />
 		{#key route}
 			<div in:fly={{ y: 10, duration: 220, delay: 20 }}>
 				{#if route === 'home'}
