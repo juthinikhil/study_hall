@@ -39,23 +39,39 @@
 		return counts;
 	});
 
+	const HOODIE_COLORS = ['#EA580C', '#2563EB', '#059669', '#7C3AED', '#DC2626', '#0891B2', '#D97706', '#4F46E5'];
+	const HAIR_COLORS = ['#1C1917', '#3F2718', '#292524', '#57321A', '#0F172A'];
+	const SKIN_TONES = ['#F1C27D', '#E0AC69', '#C68642', '#FFDBAC', '#8D5524'];
+
+	function studentLook(num: number) {
+		return {
+			hoodie: HOODIE_COLORS[num % HOODIE_COLORS.length],
+			hair: HAIR_COLORS[(num * 3) % HAIR_COLORS.length],
+			skin: SKIN_TONES[(num * 7) % SKIN_TONES.length],
+			hasLaptop: num % 2 === 0,
+			delayClass: `tiny-human-delay-${num % 5}`
+		};
+	}
+
+	let studyingCount = $derived(seats.filter((s) => s.state === 'occupied').length);
+
 	function deskFill(seat: SeatLive, isSelected: boolean): string {
-		if (isSelected) return '#0F1F1C';
-		if (seat.state === 'occupied') return '#F1F5F9';
+		if (isSelected) return '#09090B';
+		if (seat.state === 'occupied') return '#FFF7ED';
 		if (seat.state === 'partial') return '#FFFBEB';
 		return '#ECFDF5';
 	}
 
 	function deskStroke(seat: SeatLive, isSelected: boolean): string {
-		if (isSelected) return '#C86D3B';
-		if (seat.state === 'occupied') return '#94A3B8';
+		if (isSelected) return '#EA580C';
+		if (seat.state === 'occupied') return '#FDBA74';
 		if (seat.state === 'partial') return '#F59E0B';
 		return '#10B981';
 	}
 
 	function deskTextColor(seat: SeatLive, isSelected: boolean): string {
 		if (isSelected) return '#FFFFFF';
-		if (seat.state === 'occupied') return '#64748B';
+		if (seat.state === 'occupied') return '#9A3412';
 		if (seat.state === 'partial') return '#B45309';
 		return '#047857';
 	}
@@ -153,12 +169,12 @@
 					<span class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
 					Half-Day Open
 				</span>
-				<span class="inline-flex items-center gap-1.5">
-					<span class="h-2.5 w-2.5 rounded-sm bg-slate-400"></span>
-					Closed / Booked
+				<span class="inline-flex items-center gap-1.5 font-semibold text-orange-700">
+					<span class="h-2.5 w-2.5 rounded-full bg-orange-500 animate-pulse"></span>
+					Studying ({studyingCount})
 				</span>
 				<span class="inline-flex items-center gap-1.5 font-semibold" style="color: var(--th-ink);">
-					<span class="h-2.5 w-2.5 rounded-full bg-[#0F1F1C] ring-2 ring-[#C86D3B]"></span>
+					<span class="h-2.5 w-2.5 rounded-full bg-[#09090B] ring-2 ring-[#EA580C]"></span>
 					Selected
 				</span>
 			</div>
@@ -169,10 +185,10 @@
 					<span class="font-sans font-medium" style="color: var(--th-muted);">· {hoveredSeat.zoneLabel}</span>
 					<span
 						class="rounded-full px-2 py-0.5 text-[9px] uppercase {hoveredSeat.state === 'occupied'
-							? 'bg-slate-200 text-slate-700'
+							? 'bg-orange-100 text-orange-800'
 							: 'bg-emerald-100 text-emerald-800'}"
 					>
-						{hoveredSeat.state === 'occupied' ? 'Closed' : 'Open'}
+						{hoveredSeat.state === 'occupied' ? 'Studying' : 'Open'}
 					</span>
 				</div>
 			{/if}
@@ -322,7 +338,7 @@
 								/>
 							{/if}
 
-							<!-- Chair Silhouette (pulled out when open, slides further on hover; tucked when booked) -->
+							<!-- Chair Silhouette (pulled out when open, slides further on hover; warm tucked chair behind studying student) -->
 							{#if seat.orientation === 'left'}
 								<g class="chair-part {!isClosed ? 'chair-open-left' : ''}">
 									<rect
@@ -331,8 +347,8 @@
 										width="8"
 										height={seat.h - 12}
 										rx="4"
-										fill={isSelected ? '#C86D3B' : isClosed ? '#CBD5E1' : '#34D399'}
-										stroke={isClosed ? '#94A3B8' : '#059669'}
+										fill={isSelected ? '#EA580C' : isClosed ? '#FED7AA' : '#34D399'}
+										stroke={isClosed ? '#FB923C' : '#059669'}
 										stroke-width="1"
 									/>
 								</g>
@@ -344,8 +360,8 @@
 										width="8"
 										height={seat.h - 12}
 										rx="4"
-										fill={isSelected ? '#C86D3B' : isClosed ? '#CBD5E1' : '#34D399'}
-										stroke={isClosed ? '#94A3B8' : '#059669'}
+										fill={isSelected ? '#EA580C' : isClosed ? '#FED7AA' : '#34D399'}
+										stroke={isClosed ? '#FB923C' : '#059669'}
 										stroke-width="1"
 									/>
 								</g>
@@ -363,39 +379,109 @@
 								stroke-width={isSelected ? 2.5 : 1.3}
 							/>
 
-							<!-- Closed Desk Privacy Cover Hatch when Booked -->
+							<!-- Tiny Animated Human Studying on Occupied Desks -->
 							{#if isClosed}
+								{@const look = studentLook(seat.num)}
+								{@const cx = seat.x + seat.w / 2}
+								{@const cy = seat.y + seat.h / 2}
+								<!-- Open notebook or glowing laptop in front of student -->
+								{#if look.hasLaptop}
+									<rect
+										x={seat.orientation === 'right' ? seat.x + 6 : seat.x + seat.w - 19}
+										y={cy - 6}
+										width="12"
+										height="12"
+										rx="2"
+										fill="#1E293B"
+									/>
+									<rect
+										class="laptop-glow"
+										x={seat.orientation === 'right' ? seat.x + 8 : seat.x + seat.w - 17}
+										y={cy - 4}
+										width="8"
+										height="8"
+										rx="1"
+										fill="#38BDF8"
+									/>
+								{:else}
+									<rect
+										x={seat.orientation === 'right' ? seat.x + 6 : seat.x + seat.w - 18}
+										y={cy - 5}
+										width="11"
+										height="10"
+										rx="1.5"
+										fill="#FFFFFF"
+										stroke="#CBD5E1"
+										stroke-width="0.8"
+									/>
+									<line
+										x1={seat.orientation === 'right' ? seat.x + 11.5 : seat.x + seat.w - 12.5}
+										y1={cy - 4.5}
+										x2={seat.orientation === 'right' ? seat.x + 11.5 : seat.x + seat.w - 12.5}
+										y2={cy + 4.5}
+										stroke="#94A3B8"
+										stroke-width="0.8"
+									/>
+								{/if}
+
+								<!-- Tiny Student Figure (Shoulders + Head + Hair) -->
+								<g class="tiny-human {look.delayClass}">
+									<ellipse
+										cx={seat.orientation === 'right' ? cx + 6 : cx - 6}
+										cy={cy + 2}
+										rx="7"
+										ry="8.5"
+										fill={look.hoodie}
+									/>
+									<circle
+										cx={seat.orientation === 'right' ? cx + 5 : cx - 5}
+										cy={cy}
+										r="5.2"
+										fill={look.skin}
+										stroke="#FFFFFF"
+										stroke-width="0.8"
+									/>
+									<path
+										d={seat.orientation === 'right'
+											? `M ${cx + 2} ${cy - 4.2} A 5.2 5.2 0 0 1 ${cx + 9.5} ${cy + 2.5} A 4.8 4.8 0 0 0 ${cx + 2} ${cy - 4.2} Z`
+											: `M ${cx - 2} ${cy - 4.2} A 5.2 5.2 0 0 0 ${cx - 9.5} ${cy + 2.5} A 4.8 4.8 0 0 1 ${cx - 2} ${cy - 4.2} Z`}
+										fill={look.hair}
+									/>
+								</g>
+
+								<!-- Compact Seat Number Corner Pill -->
 								<rect
 									x={seat.x + 2}
 									y={seat.y + 2}
-									width={seat.w - 4}
-									height={seat.h - 4}
-									rx="4"
-									fill="url(#closedHatch)"
-									opacity="0.7"
+									width="15"
+									height="9"
+									rx="2.5"
+									fill="rgba(255,255,255,0.88)"
 								/>
-								<line
-									x1={seat.x + 6}
-									y1={seat.y + 6}
-									x2={seat.x + seat.w - 6}
-									y2={seat.y + 6}
-									stroke="#94A3B8"
-									stroke-width="2"
-									stroke-linecap="round"
-								/>
+								<text
+									x={seat.x + 9.5}
+									y={seat.y + 8.5}
+									text-anchor="middle"
+									font-size="6.8"
+									font-weight="700"
+									font-family="monospace"
+									fill="#7C2D12"
+								>
+									{seat.num}
+								</text>
+							{:else}
+								<text
+									x={seat.x + seat.w / 2}
+									y={seat.y + seat.h / 2 + 4}
+									text-anchor="middle"
+									font-size="10.5"
+									font-weight="700"
+									font-family="monospace"
+									fill={deskTextColor(seat, isSelected)}
+								>
+									{seat.num}
+								</text>
 							{/if}
-
-							<text
-								x={seat.x + seat.w / 2}
-								y={seat.y + seat.h / 2 + 4}
-								text-anchor="middle"
-								font-size="10.5"
-								font-weight="700"
-								font-family="monospace"
-								fill={deskTextColor(seat, isSelected)}
-							>
-								{seat.num}
-							</text>
 						</g>
 					{/each}
 

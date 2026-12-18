@@ -322,6 +322,40 @@
 	animation: scanBeam 2.2s ease-in-out infinite;
 }
 
+@keyframes tinyHumanBob {
+	0%, 100% {
+		transform: translateY(0) scale(1);
+	}
+	50% {
+		transform: translateY(-0.9px) scale(1.035);
+	}
+}
+
+@keyframes laptopScreenGlow {
+	0%, 100% {
+		opacity: 0.65;
+	}
+	50% {
+		opacity: 1;
+	}
+}
+
+.tiny-human {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: tinyHumanBob 3.4s ease-in-out infinite;
+}
+
+.tiny-human-delay-0 { animation-delay: 0s; }
+.tiny-human-delay-1 { animation-delay: 0.7s; }
+.tiny-human-delay-2 { animation-delay: 1.4s; }
+.tiny-human-delay-3 { animation-delay: 2.1s; }
+.tiny-human-delay-4 { animation-delay: 2.8s; }
+
+.laptop-glow {
+	animation: laptopScreenGlow 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	html {
 		scroll-behavior: auto;
