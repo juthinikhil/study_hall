@@ -1420,7 +1420,7 @@
 								class="th-muted-box inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold"
 							>
 								<Trash2 class="h-3.5 w-3.5" />
-								<span class="hidden sm:inline">Clear Samples</span>
+								<span>Clear Samples</span>
 							</button>
 						</div>
 					</div>

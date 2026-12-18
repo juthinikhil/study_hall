@@ -190,13 +190,15 @@
 							? `My Passes (${data.user.name})`
 							: 'User Portal (Sign Up / Login)'}
 					</a>
-					<a
-						href="/admin"
-						onclick={() => (mobileMenuOpen = false)}
-						class="th-btn-primary rounded-xl px-3 py-2.5 text-sm font-semibold"
-					>
-						{data.hasAdmin ? 'Admin Console & WhatsApp' : 'One-Time Admin Setup'}
-					</a>
+					{#if !data.hasAdmin || data.user?.role === 'admin'}
+						<a
+							href="/admin"
+							onclick={() => (mobileMenuOpen = false)}
+							class="th-btn-primary rounded-xl px-3 py-2.5 text-sm font-semibold"
+						>
+							{data.hasAdmin ? 'Admin Console & WhatsApp' : 'One-Time Admin Setup'}
+						</a>
+					{/if}
 					{#if data.user}
 						<button
 							onclick={handleLogout}

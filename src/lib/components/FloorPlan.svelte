@@ -109,7 +109,7 @@
 				{/each}
 			</div>
 
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<button
 					type="button"
 					onclick={() => (lightingMode = lightingMode === 'day' ? 'night' : 'day')}
@@ -145,7 +145,7 @@
 				</div>
 
 				{#if viewMode === 'blueprint'}
-					<div class="hidden items-center gap-1 sm:flex">
+					<div class="flex items-center gap-1">
 						<button
 							type="button"
 							onclick={() => (zoom = Math.max(0.75, +(zoom - 0.15).toFixed(2)))}
@@ -200,7 +200,7 @@
 				</span>
 			</div>
 
-			<div class="flex h-[28px] min-w-[230px] items-center justify-end">
+			<div class="flex h-[28px] w-full min-w-0 items-center justify-start sm:w-auto sm:min-w-[220px] sm:justify-end">
 				{#if hoveredSeat}
 					<div class="th-muted-box inline-flex items-center gap-2 rounded-full border px-3 py-0.5 font-mono text-[11px] font-bold">
 						<span>{hoveredSeat.id}</span>
