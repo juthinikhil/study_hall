@@ -25,6 +25,7 @@ vite.config.ts.timestamp-*
 
 # Runtime data, WhatsApp auth & test artifacts
 /data
+/dist-pages
 /playwright-report
 /test-results
 *.tar.gz
