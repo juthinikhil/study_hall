@@ -83,6 +83,25 @@ CREATE TABLE IF NOT EXISTS otp_codes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_otp_codes_phone ON otp_codes(phone);
+
+CREATE TABLE IF NOT EXISTS seat_invites (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL UNIQUE,
+	seat_id TEXT NOT NULL,
+	shift TEXT NOT NULL,
+	plan_type TEXT NOT NULL,
+	start_date TEXT NOT NULL,
+	end_date TEXT NOT NULL,
+	amount_inr INTEGER NOT NULL,
+	invitee_name TEXT DEFAULT '',
+	invitee_phone TEXT DEFAULT '',
+	notes TEXT DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	booking_code TEXT DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_seat_invites_token ON seat_invites(token);
 `);
 
 function addColumnIfMissing(table: string, column: string, definition: string): void {

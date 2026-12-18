@@ -94,38 +94,44 @@
 				>
 					Home
 				</a>
-				<a
-					href="/book"
-					class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
-					'/book'
-						? 'th-muted-box border font-bold'
-						: 'opacity-85 hover:opacity-100'}"
-				>
-					<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
-					<span>Book a Seat</span>
-				</a>
-				<a
-					href="/user"
-					class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
-						'/user' || pathname === '/signup'
-						? 'th-muted-box border font-bold'
-						: 'opacity-85 hover:opacity-100'}"
-				>
-					{#if data.user && data.user.role !== 'admin'}
-						<Ticket class="h-4 w-4" style="color: var(--th-accent);" />
-						<span>My Passes ({data.user.name.split(' ')[0]})</span>
-					{:else}
-						<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
-						<span>User Portal</span>
-					{/if}
-				</a>
-				<a
-					href="/admin"
-					class="th-btn-primary ml-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm"
-				>
-					<ShieldCheck class="h-4 w-4" />
-					<span>{data.hasAdmin ? 'Admin Console' : 'Admin Setup'}</span>
-				</a>
+				{#if data.hasAdmin}
+					<a
+						href="/book"
+						class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
+						'/book'
+							? 'th-muted-box border font-bold'
+							: 'opacity-85 hover:opacity-100'}"
+					>
+						<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
+						<span>Book a Seat</span>
+					</a>
+					<a
+						href="/"
+						class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
+							'/' ||
+						pathname === '/user' ||
+						pathname === '/signup'
+							? 'th-muted-box border font-bold'
+							: 'opacity-85 hover:opacity-100'}"
+					>
+						{#if data.user && data.user.role !== 'admin'}
+							<Ticket class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>My Passes ({data.user.name.split(' ')[0]})</span>
+						{:else}
+							<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>Sign Up / Login</span>
+						{/if}
+					</a>
+				{/if}
+				{#if data.user?.role === 'admin'}
+					<a
+						href="/admin"
+						class="th-btn-primary ml-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm"
+					>
+						<ShieldCheck class="h-4 w-4" />
+						<span>Admin Console</span>
+					</a>
+				{/if}
 				{#if data.user}
 					<button
 						onclick={handleLogout}

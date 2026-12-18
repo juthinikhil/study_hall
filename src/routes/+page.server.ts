@@ -1,12 +1,14 @@
 import type { PageServerLoad } from './$types';
-import { SEATS, SHIFTS, resolveShifts, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
-import { db, getSettingsMap } from '#lib/server/db';
+import { SEATS, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
+import { THEME_PROFILES } from '#lib/data/themes';
+import { getUserFromCookies } from '#lib/server/auth';
+import { db, hasAdminAccount } from '#lib/server/db';
 
-export const load: PageServerLoad = async () => {
-	const now = new Date();
-	const today = now.toISOString().slice(0, 10);
-	const serverHour = now.getHours();
-	const serverMinute = now.getMinutes();
+export const load: PageServerLoad = async ({ cookies, url }) => {
+	const today = new Date().toISOString().slice(0, 10);
+	const shift: ShiftId = 'fullday';
+	const user = getUserFromCookies(cookies);
+	const hasAdmin = hasAdminAccount();
 
 	const activeBookings = db
 		.prepare(
@@ -22,52 +24,46 @@ export const load: PageServerLoad = async () => {
 		bySeat.set(b.seat_id, list);
 	}
 
-	const perShift: Record<ShiftId, number> = {
-		morning: 0,
-		evening: 0,
-		fullday: 0,
-		'24x7': 0
-	};
-
-	for (const s of SHIFTS) {
-		let open = 0;
-		for (const seat of SEATS) {
-			const bookedShifts = bySeat.get(seat.id) ?? [];
-			if (!bookedShifts.some((b) => shiftsOverlap(s.id, b))) {
-				open++;
-			}
+	let availableCount = 0;
+	for (const seat of SEATS) {
+		const bookedShifts = bySeat.get(seat.id) ?? [];
+		if (!bookedShifts.some((s) => shiftsOverlap(shift, s))) {
+			availableCount++;
 		}
-		perShift[s.id] = open;
 	}
 
-	// Default live preview matches the time-of-day shift
-	const defaultShift: ShiftId =
-		serverHour >= 22 || serverHour < 6
-			? '24x7'
-			: serverHour < 14
-				? 'morning'
-				: 'evening';
+	let myBookings: any[] = [];
+	if (user && user.role !== 'admin') {
+		myBookings = db
+			.prepare(
+				'SELECT * FROM bookings WHERE user_id = ? OR member_phone = ? ORDER BY id DESC LIMIT 20'
+			)
+			.all(user.id, user.phone);
+	}
 
-	const initialSeats = SEATS.map((seat) => {
-		const bookedShifts = bySeat.get(seat.id) ?? [];
-		const conflict = bookedShifts.some((b) => shiftsOverlap(defaultShift, b));
-		const state: 'available' | 'occupied' | 'partial' = conflict
-			? 'occupied'
-			: bookedShifts.length > 0
-				? 'partial'
-				: 'available';
-		return { ...seat, state, bookedShifts };
-	});
+	const inviteParam = url.searchParams.get('invite')?.trim().toUpperCase() || '';
+	let invite: any = null;
+	if (inviteParam) {
+		const row = db.prepare('SELECT * FROM seat_invites WHERE token = ?').get(inviteParam) as
+			| Record<string, any>
+			| undefined;
+		if (row && row.status === 'pending') {
+			const seat = SEATS.find((s) => s.id === row.seat_id);
+			invite = {
+				...row,
+				zone_label: seat?.zoneLabel ?? 'Main Study Hall'
+			};
+		}
+	}
 
 	return {
 		today,
-		serverHour,
-		serverMinute,
-		defaultShift,
+		hasAdmin,
+		user,
 		totalSeats: SEATS.length,
-		availableCount: perShift.fullday,
-		perShift,
-		initialSeats,
-		shifts: resolveShifts(getSettingsMap().rates_json)
+		availableCount,
+		themeProfiles: THEME_PROFILES,
+		myBookings,
+		invite
 	};
 };

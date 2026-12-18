@@ -1,5 +1,8 @@
+import crypto from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { SEATS, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
+import { isThemeId } from '#lib/data/themes';
 import {
 	clearSession,
 	createSession,
@@ -8,9 +11,120 @@ import {
 	verifyPassword
 } from '#lib/server/auth';
 import { db, getSettingsMap, hasAdminAccount, setSetting } from '#lib/server/db';
-import { connectWhatsApp, sendSignupWelcome } from '#lib/server/messaging';
+import {
+	connectWhatsApp,
+	dispatchBookingNotifications,
+	sendSignupWelcome
+} from '#lib/server/messaging';
 import { createAndSendAdminOtp, verifyAndConsumeAdminOtp } from '#lib/server/otp';
 import { validateName, validatePassword, validatePhone } from '#lib/validation';
+
+async function claimSeatInvite(
+	tokenRaw: string,
+	user: { id: number; name: string; phone: string }
+): Promise<{
+	booking?: any;
+	notifications?: { whatsappStatus: string; smsStatus: string; waMeFallbackUrl: string };
+	error?: string;
+}> {
+	const token = tokenRaw.trim().toUpperCase();
+	if (!token) return {};
+	const invite = db.prepare('SELECT * FROM seat_invites WHERE token = ?').get(token) as
+		| {
+				token: string;
+				seat_id: string;
+				shift: ShiftId;
+				plan_type: string;
+				start_date: string;
+				end_date: string;
+				amount_inr: number;
+				notes: string;
+				status: string;
+		  }
+		| undefined;
+	if (!invite || invite.status !== 'pending') {
+		return { error: 'This seat invite link is no longer active.' };
+	}
+
+	const seatDef = SEATS.find((s) => s.id === invite.seat_id);
+	if (!seatDef) return { error: 'Invited seat does not exist.' };
+
+	const bookingCode = `SSH-${invite.start_date.slice(2, 4)}${invite.start_date.slice(5, 7)}-${crypto.randomInt(
+		1000,
+		9999
+	)}`;
+
+	try {
+		db.exec('BEGIN IMMEDIATE');
+		const overlapping = db
+			.prepare(
+				`SELECT shift FROM bookings
+         WHERE seat_id = ? AND status != 'cancelled' AND start_date <= ? AND end_date >= ?`
+			)
+			.all(invite.seat_id, invite.end_date, invite.start_date) as Array<{ shift: ShiftId }>;
+
+		if (overlapping.some((b) => shiftsOverlap(invite.shift, b.shift))) {
+			db.exec('ROLLBACK');
+			return { error: `Desk ${invite.seat_id} was just booked by someone else.` };
+		}
+
+		db.prepare(
+			`INSERT INTO bookings (booking_code, user_id, member_name, member_phone, seat_id, shift, plan_type, start_date, end_date, amount_inr, status, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?)`
+		).run(
+			bookingCode,
+			user.id,
+			user.name,
+			user.phone,
+			invite.seat_id,
+			invite.shift,
+			invite.plan_type,
+			invite.start_date,
+			invite.end_date,
+			invite.amount_inr,
+			invite.notes || `Claimed via invite ${invite.token}`
+		);
+
+		db.prepare("UPDATE seat_invites SET status = 'claimed', booking_code = ? WHERE token = ?").run(
+			bookingCode,
+			invite.token
+		);
+		db.exec('COMMIT');
+	} catch (err) {
+		try {
+			db.exec('ROLLBACK');
+		} catch {
+			// ignore
+		}
+		console.error('[auth] claimSeatInvite error:', err);
+		return { error: 'Could not claim invited seat.' };
+	}
+
+	const notif = await dispatchBookingNotifications({
+		booking_code: bookingCode,
+		member_name: user.name,
+		member_phone: user.phone,
+		seat_id: invite.seat_id,
+		zone_label: seatDef.zoneLabel,
+		shift: invite.shift,
+		plan_type: invite.plan_type,
+		start_date: invite.start_date,
+		end_date: invite.end_date,
+		amount_inr: invite.amount_inr,
+		status: 'confirmed'
+	});
+
+	db.prepare('UPDATE bookings SET whatsapp_status = ?, sms_status = ? WHERE booking_code = ?').run(
+		notif.whatsappStatus,
+		notif.smsStatus,
+		bookingCode
+	);
+
+	return {
+		booking: db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(bookingCode),
+		notifications: notif
+	};
+}
 
 export const GET: RequestHandler = async ({ cookies }) => {
 	return json({
@@ -58,6 +172,15 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			return json({ error: 'Invalid phone number or password.' }, { status: 401 });
 		}
 		createSession(user.id, cookies);
+		const inviteToken = String(body.inviteToken || '').trim();
+		let claimed: Awaited<ReturnType<typeof claimSeatInvite>> = {};
+		if (inviteToken && user.role !== 'admin') {
+			claimed = await claimSeatInvite(inviteToken, {
+				id: user.id,
+				name: user.name,
+				phone: user.phone
+			});
+		}
 		return json({
 			user: {
 				id: user.id,
@@ -66,7 +189,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 				email: user.email,
 				role: user.role,
 				whatsapp_verified: user.whatsapp_verified
-			}
+			},
+			...claimed
 		});
 	}
 
@@ -102,8 +226,17 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		const userId = Number(info.lastInsertRowid);
 		createSession(userId, cookies);
 
+		const inviteToken = String(body.inviteToken || '').trim();
+		let claimed: Awaited<ReturnType<typeof claimSeatInvite>> = {};
 		let welcome = { whatsappStatus: 'skipped', smsStatus: 'skipped' };
-		if (settings.auto_send_on_signup === 'true') {
+
+		if (inviteToken) {
+			claimed = await claimSeatInvite(inviteToken, {
+				id: userId,
+				name: nameCheck.cleaned,
+				phone: phoneCheck.normalized
+			});
+		} else if (settings.auto_send_on_signup === 'true') {
 			welcome = await sendSignupWelcome(nameCheck.cleaned, phoneCheck.normalized);
 		}
 
@@ -117,7 +250,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 					role: 'member',
 					whatsapp_verified: 0
 				},
-				welcome
+				welcome,
+				...claimed
 			},
 			{ status: 201 }
 		);
@@ -178,6 +312,18 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		}
 
 		setSetting('admin_phone', phoneCheck.normalized);
+		if (typeof body.hallName === 'string' && body.hallName.trim().length >= 2) {
+			setSetting('hall_name', body.hallName.trim().slice(0, 80));
+		}
+		if (typeof body.hallTagline === 'string' && body.hallTagline.trim()) {
+			setSetting('hall_tagline', body.hallTagline.trim().slice(0, 120));
+		}
+		if (typeof body.hallAddress === 'string' && body.hallAddress.trim()) {
+			setSetting('hall_address', body.hallAddress.trim().slice(0, 160));
+		}
+		if (isThemeId(body.colorProfile)) {
+			setSetting('color_profile', body.colorProfile);
+		}
 		createSession(adminId, cookies);
 
 		let waStatus = null;

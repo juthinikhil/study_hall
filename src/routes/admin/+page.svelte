@@ -7,6 +7,7 @@
 	import LocalAiGuide from '#lib/components/LocalAiGuide.svelte';
 	import AdminPasswordReset from '#lib/components/admin/AdminPasswordReset.svelte';
 	import ExpiryPanel from '#lib/components/admin/ExpiryPanel.svelte';
+	import InvitesPanel from '#lib/components/admin/InvitesPanel.svelte';
 	import LogbookPanel from '#lib/components/admin/LogbookPanel.svelte';
 	import MembersPanel from '#lib/components/admin/MembersPanel.svelte';
 	import RatesPanel from '#lib/components/admin/RatesPanel.svelte';
@@ -21,6 +22,7 @@
 		BookOpenCheck,
 		CheckCircle2,
 		IndianRupee,
+		Link2,
 		Lock,
 		MessageSquare,
 		Palette,
@@ -70,8 +72,8 @@
 	);
 
 	// Admin Dashboard state
-	type AdminTab = 'wiring' | 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs';
-	let activeTab = $state<AdminTab>('wiring');
+	type AdminTab = 'invites' | 'wiring' | 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs';
+	let activeTab = $state<AdminTab>('invites');
 	let loadingDashboard = $state(false);
 	let settings = $state<Record<string, string>>({});
 	let shifts = $state<ShiftOption[]>(SHIFTS);
@@ -1004,6 +1006,16 @@
 		<div class="mb-6 flex flex-wrap gap-2 border-b pb-3" style="border-color: var(--th-border);">
 			<button
 				type="button"
+				onclick={() => (activeTab = 'invites')}
+				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'invites'
+					? 'th-btn-primary shadow-xs'
+					: 'th-card border opacity-80 hover:opacity-100'}"
+			>
+				<Link2 class="h-3.5 w-3.5" />
+				<span>Invites, Ongoing &amp; URLs</span>
+			</button>
+			<button
+				type="button"
 				onclick={() => (activeTab = 'wiring')}
 				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'wiring'
 					? 'th-btn-primary shadow-xs'
@@ -1084,7 +1096,9 @@
 			</button>
 		</div>
 
-		{#if activeTab === 'wiring'}
+		{#if activeTab === 'invites'}
+			<InvitesPanel {shifts} onCreated={loadDashboard} />
+		{:else if activeTab === 'wiring'}
 			<div class="grid gap-6 lg:grid-cols-12" in:fly={{ y: 8, duration: 220 }}>
 				<div class="space-y-6 lg:col-span-6">
 					<div class="th-card rounded-3xl border p-6 shadow-2xs">
