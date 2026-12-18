@@ -855,6 +855,9 @@
 			memberName = found.name;
 			memberPhone = found.phone;
 			localStorage.setItem(LS_SESSION, found.phone);
+			if (found.role === 'admin') {
+				go('admin');
+			}
 		}
 	}
 
@@ -2152,6 +2155,7 @@
 					<button type="button" onclick={() => go('book')} class="hover:underline">Book a Seat</button>
 					<button type="button" onclick={() => go('user')} class="hover:underline">Sign Up / Login</button>
 				{/if}
+				<button type="button" onclick={() => go('admin')} class="opacity-60 hover:opacity-100 hover:underline">Owner</button>
 			</div>
 		</div>
 	</footer>

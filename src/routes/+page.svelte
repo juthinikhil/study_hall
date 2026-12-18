@@ -164,6 +164,11 @@
 			if (payload.booking) {
 				claimedBooking = payload.booking;
 				uSuccess = `Desk ${payload.booking.seat_id} confirmed! Your Barcode Pass is ready.`;
+			} else if (payload.user?.role === 'admin') {
+				uSuccess = 'Welcome back, Admin! Opening control panel...';
+				setTimeout(() => {
+					window.location.href = '/admin';
+				}, 400);
 			} else {
 				uSuccess =
 					authMode === 'signup'
@@ -171,7 +176,7 @@
 						: 'Signed in! Loading your passes...';
 				setTimeout(() => {
 					window.location.href = data.invite ? '/' : '/book';
-				}, 650);
+				}, 550);
 			}
 		} catch {
 			uError = 'Network error. Please retry.';
@@ -733,6 +738,13 @@
 										: 'Sign In'}
 							</span>
 						</button>
+
+						{#if authMode === 'login'}
+							<p class="pt-1 text-center text-[11px]" style="color: var(--th-muted);">
+								Hall owner? Sign in above with your admin number to open your panel, or
+								<a href="/admin" class="font-semibold underline hover:opacity-80">use Owner Recovery →</a>
+							</p>
+						{/if}
 					</form>
 				</div>
 			</div>

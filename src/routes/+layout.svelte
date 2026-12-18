@@ -236,9 +236,12 @@
 			</div>
 			<div class="flex flex-wrap items-center gap-5 font-medium">
 				<a href="/" class="hover:underline">{data.hasAdmin ? 'Sign Up / Login' : 'Setup'}</a>
-				{#if data.hasAdmin && data.user}
+				{#if data.hasAdmin && data.user && data.user.role !== 'admin'}
 					<a href="/book" class="hover:underline">Book a Seat</a>
 					<a href="/user" class="hover:underline">My Passes</a>
+				{/if}
+				{#if data.hasAdmin}
+					<a href="/admin" class="opacity-60 hover:opacity-100 hover:underline">Owner</a>
 				{/if}
 			</div>
 		</div>
