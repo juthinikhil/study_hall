@@ -42,7 +42,7 @@
 
 		const w = window.innerWidth;
 		const h = window.innerHeight;
-		const count = w < 640 ? 3 : 5;
+		const count = 1;
 
 		walkers = Array.from({ length: count }, (_, id) => {
 			const start = randomTarget(w, h);

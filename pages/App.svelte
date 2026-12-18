@@ -1802,8 +1802,8 @@
 
 							<!-- Split Sidebar Rail + Open Canvas -->
 							<div class="flex flex-col gap-6 lg:flex-row lg:items-start">
-								<aside class="lg:w-56 lg:shrink-0 lg:sticky lg:top-20">
-									<div class="flex gap-1 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
+								<aside class="w-full lg:w-56 lg:shrink-0 lg:sticky lg:top-20">
+									<div class="flex flex-wrap gap-1.5 pb-1 lg:flex-col lg:gap-1 lg:pb-0">
 										<div class="hidden px-3 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">Operations</div>
 										<button type="button" onclick={() => (adminTab = 'invites')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'invites' ? 'th-rail-item-active' : ''}"><Link2 class="h-4 w-4 shrink-0" /><span>Invites &amp; URLs</span></button>
 										<button type="button" onclick={() => (adminTab = 'bookings')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'bookings' ? 'th-rail-item-active' : ''}"><ScanBarcode class="h-4 w-4 shrink-0" /><span>Check-In</span><span class="ml-auto font-mono text-[10px] opacity-70">{bookings.length}</span></button>
