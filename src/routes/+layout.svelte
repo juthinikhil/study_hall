@@ -197,7 +197,7 @@
 							onclick={() => (mobileMenuOpen = false)}
 							class="th-btn-primary rounded-xl px-3 py-2.5 text-sm font-semibold"
 						>
-							{data.hasAdmin ? 'Admin Console & WhatsApp' : 'One-Time Admin Setup'}
+							{data.hasAdmin ? 'Admin Console' : 'One-Time Setup'}
 						</a>
 					{/if}
 					{#if data.user}
@@ -235,10 +235,11 @@
 				<span class="font-bold" style="color: var(--th-ink);">{data.hallName}</span> · {data.hallAddress}
 			</div>
 			<div class="flex flex-wrap items-center gap-5 font-medium">
-				<a href="/" class="hover:underline">Home</a>
-				<a href="/book" class="hover:underline">Book a Seat</a>
-				<a href="/signup" class="hover:underline">Member Passes</a>
-				<a href="/admin" class="hover:underline">Admin &amp; WhatsApp</a>
+				<a href="/" class="hover:underline">{data.hasAdmin ? 'Sign Up / Login' : 'Setup'}</a>
+				{#if data.hasAdmin && data.user}
+					<a href="/book" class="hover:underline">Book a Seat</a>
+					<a href="/user" class="hover:underline">My Passes</a>
+				{/if}
 			</div>
 		</div>
 	</footer>

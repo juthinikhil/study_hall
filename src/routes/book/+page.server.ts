@@ -1,8 +1,13 @@
+import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { SEATS, resolveShifts, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
-import { db, getSettingsMap } from '#lib/server/db';
+import { getUserFromCookies } from '#lib/server/auth';
+import { db, getSettingsMap, hasAdminAccount } from '#lib/server/db';
 
-export const load: PageServerLoad = async ({ url }) => {
+export const load: PageServerLoad = async ({ url, cookies }) => {
+	if (!hasAdminAccount() || !getUserFromCookies(cookies)) {
+		throw redirect(302, '/');
+	}
 	const today = new Date().toISOString().slice(0, 10);
 	const shiftParam = url.searchParams.get('shift') || 'fullday';
 	const planParam = url.searchParams.get('plan') || 'monthly';

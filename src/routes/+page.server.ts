@@ -1,3 +1,4 @@
+import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { SEATS, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
 import { THEME_PROFILES } from '#lib/data/themes';
@@ -9,6 +10,12 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 	const shift: ShiftId = 'fullday';
 	const user = getUserFromCookies(cookies);
 	const hasAdmin = hasAdminAccount();
+	const inviteParam = url.searchParams.get('invite')?.trim().toUpperCase() || '';
+
+	// Signed-in admin visiting root goes straight to their private control center
+	if (hasAdmin && user?.role === 'admin' && !inviteParam) {
+		throw redirect(302, '/admin');
+	}
 
 	const activeBookings = db
 		.prepare(
@@ -41,7 +48,6 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 			.all(user.id, user.phone);
 	}
 
-	const inviteParam = url.searchParams.get('invite')?.trim().toUpperCase() || '';
 	let invite: any = null;
 	if (inviteParam) {
 		const row = db.prepare('SELECT * FROM seat_invites WHERE token = ?').get(inviteParam) as

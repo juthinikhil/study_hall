@@ -1261,10 +1261,10 @@
 						{/if}
 					</button>
 				{/if}
-				{#if !hasAdmin || isAdmin}
+				{#if isAdmin}
 					<button type="button" onclick={() => go('admin')} class="th-btn-primary ml-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm">
 						<ShieldCheck class="h-4 w-4" />
-						<span>{hasAdmin ? 'Admin Console' : 'Admin Setup'}</span>
+						<span>Admin Console</span>
 					</button>
 				{/if}
 				{#if currentUser}
@@ -1284,9 +1284,13 @@
 			<div transition:slide={{ duration: 180 }} class="th-card border-t px-4 py-3 md:hidden">
 				<div class="flex flex-col gap-1.5">
 					<button type="button" onclick={() => go('home')} class="rounded-xl px-3 py-2 text-left text-sm font-semibold">Home</button>
-					<button type="button" onclick={() => go('book')} class="th-muted-box rounded-xl border px-3 py-2 text-left text-sm font-bold" style="color: var(--th-accent);">Book a Seat (135 Desks)</button>
-					<button type="button" onclick={() => go('user')} class="rounded-xl px-3 py-2 text-left text-sm font-semibold">User Portal &amp; Passes</button>
-					<button type="button" onclick={() => go('admin')} class="th-btn-primary rounded-xl px-3 py-2 text-left text-sm font-semibold">Admin Console</button>
+					{#if hasAdmin}
+						<button type="button" onclick={() => go('book')} class="th-muted-box rounded-xl border px-3 py-2 text-left text-sm font-bold" style="color: var(--th-accent);">Book a Seat (135 Desks)</button>
+						<button type="button" onclick={() => go('user')} class="rounded-xl px-3 py-2 text-left text-sm font-semibold">Sign Up / Login &amp; Passes</button>
+					{/if}
+					{#if isAdmin}
+						<button type="button" onclick={() => go('admin')} class="th-btn-primary rounded-xl px-3 py-2 text-left text-sm font-semibold">Admin Console</button>
+					{/if}
 				</div>
 			</div>
 		{/if}
@@ -2144,9 +2148,10 @@
 			<div><strong style="color: var(--th-ink);">{site.hallName}</strong> · {site.hallAddress}</div>
 			<div class="flex gap-4 font-medium">
 				<button type="button" onclick={() => go('home')} class="hover:underline">Home</button>
-				<button type="button" onclick={() => go('book')} class="hover:underline">Book a Seat</button>
-				<button type="button" onclick={() => go('user')} class="hover:underline">User Portal</button>
-				<button type="button" onclick={() => go('admin')} class="hover:underline">Admin Console</button>
+				{#if hasAdmin}
+					<button type="button" onclick={() => go('book')} class="hover:underline">Book a Seat</button>
+					<button type="button" onclick={() => go('user')} class="hover:underline">Sign Up / Login</button>
+				{/if}
 			</div>
 		</div>
 	</footer>
