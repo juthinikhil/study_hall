@@ -7,8 +7,7 @@ if ($LASTEXITCODE -ne 0) { throw "svelte-check failed" }
 npm run build
 if ($LASTEXITCODE -ne 0) { throw "vite build failed" }
 
-Write-Host "2. Pushing to GitHub (https://github.com/juthinikhil/swaroop-study-hall)..." -ForegroundColor Cyan
-Write-Host "   Make sure the empty repo 'swaroop-study-hall' exists at https://github.com/new" -ForegroundColor Yellow
+Write-Host "2. Pushing to GitHub (https://github.com/juthinikhil/study_hall)..." -ForegroundColor Cyan
 git push -u origin main
 
 Write-Host "3. Packaging & deploying build to Ubuntu (192.168.31.174)..." -ForegroundColor Cyan
