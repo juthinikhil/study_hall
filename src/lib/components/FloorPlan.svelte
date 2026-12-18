@@ -23,6 +23,18 @@
 	let activeZone = $state('all');
 	let zoom = $state(1);
 	let hoveredSeat = $state<SeatLive | null>(null);
+	let lightingMode = $state<'day' | 'night'>('day');
+
+	let selectedSeatObj = $derived(selectedSeatId ? seats.find((s) => s.id === selectedSeatId) ?? null : null);
+
+	const HALL_PLANTS = [
+		{ x: 64, y: 60 },
+		{ x: 804, y: 60 },
+		{ x: 64, y: 405 },
+		{ x: 804, y: 405 },
+		{ x: 64, y: 956 },
+		{ x: 804, y: 956 }
+	];
 
 	let filteredSeats = $derived(
 		activeZone === 'all' ? seats : seats.filter((s) => s.zone === activeZone)
@@ -98,6 +110,15 @@
 			</div>
 
 			<div class="flex items-center gap-2">
+				<button
+					type="button"
+					onclick={() => (lightingMode = lightingMode === 'day' ? 'night' : 'day')}
+					class="th-muted-box inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-85"
+					title="Toggle Day Sun / Night Lamps"
+				>
+					<span>{lightingMode === 'night' ? '🌙 Night Lamps' : '☀️ Day Sun'}</span>
+				</button>
+
 				<div class="th-muted-box inline-flex rounded-full border p-0.5">
 					<button
 						type="button"
@@ -219,13 +240,26 @@
 							<stop offset="0.5" stop-color="#FDE68A" stop-opacity="0.16" />
 							<stop offset="1" stop-color="#FDE68A" stop-opacity="0" />
 						</linearGradient>
+						<radialGradient id="nightLampHalo" cx="50%" cy="50%" r="50%">
+							<stop offset="0%" stop-color="#FDE68A" stop-opacity="0.7" />
+							<stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+						</radialGradient>
 						<clipPath id="hallInterior">
 							<rect x="56" y="48" width="768" height="926" rx="10" />
 						</clipPath>
 					</defs>
 
 					<!-- Study Hall Interior ONLY (33'-9" x 50'-6" · PAX-135) -->
-					<rect x="56" y="48" width="768" height="926" fill="url(#halldots)" stroke="#0F1F1C" stroke-width="2.5" rx="10" />
+					<rect
+						x="56"
+						y="48"
+						width="768"
+						height="926"
+						fill={lightingMode === 'night' ? '#1E293B' : 'url(#halldots)'}
+						stroke="#09090B"
+						stroke-width="2.5"
+						rx="10"
+					/>
 
 					<!-- Window Glazing Markers -->
 					<line x1="120" y1="48" x2="780" y2="48" stroke="#38BDF8" stroke-width="3.5" stroke-dasharray="18 14" opacity="0.55" />
@@ -288,6 +322,24 @@
 					{#each PILLARS as p}
 						<rect x={p.x} y={p.y} width={p.w} height={p.h} fill="#EF4444" rx="2" />
 					{/each}
+
+					<!-- Cozy Potted Plants around the hall perimeter -->
+					{#each HALL_PLANTS as pl}
+						<g pointer-events="none">
+							<circle cx={pl.x} cy={pl.y} r="9" fill="#15803D" opacity="0.22" />
+							<circle cx={pl.x - 3} cy={pl.y - 2} r="4.5" fill="#16A34A" />
+							<circle cx={pl.x + 3.5} cy={pl.y - 1.5} r="4" fill="#22C55E" />
+							<circle cx={pl.x} cy={pl.y + 3} r="4.2" fill="#15803D" />
+							<circle cx={pl.x} cy={pl.y} r="2.6" fill="#C2410C" />
+						</g>
+					{/each}
+
+					<!-- Water Cooler / Hydration Station near Entry -->
+					<g pointer-events="none">
+						<rect x="492" y="948" width="38" height="18" rx="4" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.2" />
+						<circle cx="502" cy="957" r="4" fill="#38BDF8" />
+						<text x="519" y="960" font-size="6.5" font-weight="700" fill="#0369A1" text-anchor="middle">H₂O</text>
+					</g>
 
 					<!-- 135 Interactive Desks: Moving Chair (Open) vs Closed Desk (Booked) -->
 					{#each seats as seat (seat.id)}
@@ -485,14 +537,23 @@
 						</g>
 					{/each}
 
-					<!-- Desk lamps on open seats: 3 phase-shifted groups, opacity-only animation -->
+					<!-- Desk lamps on open seats: 3 phase-shifted groups, warm halos in Night Mode -->
 					{#each [0, 1, 2] as phase (phase)}
 						<g class="lamp-phase-{phase}" pointer-events="none">
 							{#each seats.filter((s) => s.state !== 'occupied' && s.num % 3 === phase) as seat (seat.id)}
+								{#if lightingMode === 'night'}
+									<circle
+										cx={seat.x + seat.w / 2}
+										cy={seat.y + seat.h / 2}
+										r="24"
+										fill="url(#nightLampHalo)"
+										opacity={activeZone !== 'all' && seat.zone !== activeZone ? 0.1 : 0.85}
+									/>
+								{/if}
 								<circle
 									cx={seat.x + seat.w - 5}
 									cy={seat.y + 5}
-									r="2.2"
+									r={lightingMode === 'night' ? '2.8' : '2.2'}
 									fill="#F59E0B"
 									opacity={activeZone !== 'all' && seat.zone !== activeZone ? 0.16 : 1}
 								/>
@@ -500,14 +561,42 @@
 						</g>
 					{/each}
 
-					<!-- Single daylight band drifting across the hall interior -->
-					<g clip-path="url(#hallInterior)" pointer-events="none">
-						<rect class="daylight-sweep" x="-240" y="48" width="240" height="926" fill="url(#daylightGrad)" />
-					</g>
+					<!-- Walking-In Student Path & Animated Avatar when a desk is selected -->
+					{#if selectedSeatObj}
+						{@const tx = selectedSeatObj.x + selectedSeatObj.w / 2}
+						{@const ty = selectedSeatObj.y + selectedSeatObj.h / 2}
+						{@const walkPath = `M 395 972 L 395 ${Math.max(415, ty)} L ${tx} ${ty}`}
+						{#key selectedSeatObj.id}
+							<path
+								d={walkPath}
+								fill="none"
+								stroke="#EA580C"
+								stroke-width="2"
+								stroke-dasharray="5 5"
+								opacity="0.7"
+								pointer-events="none"
+							/>
+							<g pointer-events="none">
+								<circle r="7" fill="#EA580C" stroke="#FFFFFF" stroke-width="2">
+									<animateMotion dur="1.4s" fill="freeze" path={walkPath} />
+								</circle>
+								<circle r="2.6" fill="#FFDBAC">
+									<animateMotion dur="1.4s" fill="freeze" path={walkPath} />
+								</circle>
+							</g>
+						{/key}
+					{/if}
+
+					<!-- Single daylight band drifting across the hall interior (day mode only) -->
+					{#if lightingMode === 'day'}
+						<g clip-path="url(#hallInterior)" pointer-events="none">
+							<rect class="daylight-sweep" x="-240" y="48" width="240" height="926" fill="url(#daylightGrad)" />
+						</g>
+					{/if}
 				</svg>
 			</div>
-			<p class="mt-2.5 text-center text-[11px] font-medium text-stone-400">
-				A lit lamp marks an open desk ready to book · Booked desks appear shuttered &amp; closed.
+			<p class="mt-2.5 text-center text-[11px] font-medium" style="color: var(--th-muted);">
+				Tiny students occupy booked desks · Toggle <strong>Day Sun / Night Lamps</strong> above · Tap an open desk to watch your avatar walk in.
 			</p>
 		</div>
 	{:else}
