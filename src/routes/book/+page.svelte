@@ -33,7 +33,7 @@
 
 	let selectedDate = $state(untrack(() => data.initialDate));
 	let selectedShift = $state<ShiftId>(untrack(() => data.initialShift));
-	let selectedPlan = $state<PlanType>('monthly');
+	let selectedPlan = $state<PlanType>(untrack(() => data.initialPlan ?? 'monthly'));
 	let seats = $state<SeatLive[]>(untrack(() => data.initialSeats));
 	let availableCount = $state(untrack(() => data.availableCount));
 	let loadingSeats = $state(false);

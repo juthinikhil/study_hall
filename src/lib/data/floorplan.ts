@@ -214,27 +214,27 @@ function buildStudyHallSeats(): SeatDef[] {
 		pushSeat('wing-a', 'Wing A · Left Window', 76, 700 + r * 35, deskW, 31, 'left', true);
 	}
 
-	// 7. South Pod 1 (9 rows x 2 = 18 desks: S-068..S-085)
-	for (let r = 0; r < 9; r++) {
-		pushSeat('pod-d', 'Pod D · Focus South', 178, 468 + r * 46, deskW, 38, 'left', false);
-		pushSeat('pod-d', 'Pod D · Focus South', 228, 468 + r * 46, deskW, 38, 'right', false);
+	// 7. South Pod 1 (10 rows x 2 = 20 desks: S-068..S-087, including 2 seats below 84/85)
+	for (let r = 0; r < 10; r++) {
+		pushSeat('pod-d', 'Pod D · Focus South', 178, 468 + r * 45, deskW, 36, 'left', false);
+		pushSeat('pod-d', 'Pod D · Focus South', 228, 468 + r * 45, deskW, 36, 'right', false);
 	}
 
-	// 8. South Pod 2 (10 left + 3 above pillar right + 6 below pillar right = 19 desks: S-086..S-104)
+	// 8. South Pod 2 (10 left + 3 above pillar right + 6 below pillar right = 19 desks: S-088..S-106)
 	for (let r = 0; r < 10; r++) {
-		pushSeat('pod-d', 'Pod D · Focus South', 364, 468 + r * 46, deskW, 38, 'left', false);
+		pushSeat('pod-d', 'Pod D · Focus South', 364, 468 + r * 45, deskW, 36, 'left', false);
 	}
 	for (let r = 0; r < 3; r++) {
-		pushSeat('pod-d', 'Pod D · Focus South', 414, 468 + r * 46, deskW, 38, 'right', false);
+		pushSeat('pod-d', 'Pod D · Focus South', 414, 468 + r * 45, deskW, 36, 'right', false);
 	}
 	for (let r = 0; r < 6; r++) {
-		pushSeat('pod-d', 'Pod D · Focus South', 414, 646 + r * 46, deskW, 38, 'right', false);
+		pushSeat('pod-d', 'Pod D · Focus South', 414, 646 + r * 45, deskW, 36, 'right', false);
 	}
 
-	// 9. South Pod 3 (10 rows x 2 = 20 desks: S-105..S-124)
-	for (let r = 0; r < 10; r++) {
-		pushSeat('pod-d', 'Pod D · Focus South', 550, 468 + r * 46, deskW, 38, 'left', false);
-		pushSeat('pod-d', 'Pod D · Focus South', 600, 468 + r * 46, deskW, 38, 'right', false);
+	// 9. South Pod 3 (9 rows x 2 = 18 desks: S-107..S-124, 2 bottom seats removed)
+	for (let r = 0; r < 9; r++) {
+		pushSeat('pod-d', 'Pod D · Focus South', 550, 468 + r * 45, deskW, 36, 'left', false);
+		pushSeat('pod-d', 'Pod D · Focus South', 600, 468 + r * 45, deskW, 36, 'right', false);
 	}
 
 	// 10. South Right Window Wall (4 above pillar + 7 below pillar = 11 desks: S-125..S-135)

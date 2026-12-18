@@ -22,16 +22,16 @@
 		transform: scale(0.92);
 	}
 	55% {
-		transform: scale(1.1);
+		transform: scale(1.09);
 	}
 	100% {
-		transform: scale(1.04);
+		transform: scale(1.03);
 	}
 }
 
 @keyframes seatRingPulse {
 	0% {
-		opacity: 0.85;
+		opacity: 0.9;
 		stroke-width: 2;
 	}
 	70% {
@@ -44,10 +44,42 @@
 	}
 }
 
+@keyframes chairFloatLeft {
+	0%,
+	100% {
+		transform: translateX(-2px);
+	}
+	50% {
+		transform: translateX(-6px);
+	}
+}
+
+@keyframes chairFloatRight {
+	0%,
+	100% {
+		transform: translateX(2px);
+	}
+	50% {
+		transform: translateX(6px);
+	}
+}
+
+@keyframes scanBeam {
+	0%,
+	100% {
+		transform: translateY(0);
+		opacity: 0.3;
+	}
+	50% {
+		transform: translateY(28px);
+		opacity: 0.95;
+	}
+}
+
 .seat-node {
 	transform-box: fill-box;
 	transform-origin: center;
-	transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+	transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
 }
 
 .seat-node-available:hover {
@@ -60,4 +92,32 @@
 
 .seat-pulse-ring {
 	animation: seatRingPulse 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.chair-part {
+	transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chair-open-left {
+	animation: chairFloatLeft 2.4s ease-in-out infinite;
+}
+
+.chair-open-right {
+	animation: chairFloatRight 2.4s ease-in-out infinite;
+}
+
+.seat-node-available:hover .chair-open-left,
+.seat-node-selected .chair-open-left {
+	animation: none;
+	transform: translateX(2px);
+}
+
+.seat-node-available:hover .chair-open-right,
+.seat-node-selected .chair-open-right {
+	animation: none;
+	transform: translateX(-2px);
+}
+
+.scan-beam {
+	animation: scanBeam 2.2s ease-in-out infinite;
 }

@@ -5,9 +5,11 @@ import { db } from '#lib/server/db';
 export const load: PageServerLoad = async ({ url }) => {
 	const today = new Date().toISOString().slice(0, 10);
 	const shiftParam = url.searchParams.get('shift') || 'fullday';
+	const planParam = url.searchParams.get('plan') || 'monthly';
 	const shift: ShiftId = ['morning', 'evening', 'fullday', '24x7'].includes(shiftParam)
 		? (shiftParam as ShiftId)
 		: 'fullday';
+	const plan = ['daily', 'weekly', 'monthly'].includes(planParam) ? planParam : 'monthly';
 
 	const activeBookings = db
 		.prepare(
@@ -39,6 +41,7 @@ export const load: PageServerLoad = async ({ url }) => {
 	return {
 		initialDate: today,
 		initialShift: shift,
+		initialPlan: plan as 'daily' | 'weekly' | 'monthly',
 		totalSeats: SEATS.length,
 		availableCount,
 		initialSeats: seats
