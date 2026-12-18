@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS message_logs (
 `);
 
 const DEFAULT_SETTINGS: Record<string, string> = {
-	hall_name: 'Swaroop Study Hall',
+	hall_name: 'Study Hall Booking',
 	hall_address: 'Main Road, Floor 1 · 33\'-9" × 50\'-6" (135 Seats)',
 	admin_phone: '',
 	default_country_code: '91',

@@ -39,7 +39,7 @@
 		<div class="bg-[#142622] px-6 py-5 text-[#FAF8F5] sm:flex sm:items-center sm:justify-between">
 			<div>
 				<div class="text-xs font-bold tracking-widest text-[#E8B490] uppercase">
-					Swaroop Study Hall · Digital Entry Pass
+					Study Hall Booking · Digital Entry Pass
 				</div>
 				<h1 class="mt-1 font-serif text-2xl font-bold">{data.booking.member_name}</h1>
 				<div class="mt-0.5 font-mono text-xs text-[#D5CBB8]">

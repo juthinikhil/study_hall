@@ -487,7 +487,7 @@ export function buildBookingCaption(booking: PassBookingData): string {
 	const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
 	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
 	return [
-		`*SWAROOP STUDY HALL — SEAT PASS CONFIRMED*`,
+		`*STUDY HALL BOOKING — SEAT PASS CONFIRMED*`,
 		``,
 		`Pass Code: *${booking.booking_code}*`,
 		`Member: ${booking.member_name}`,
@@ -512,7 +512,7 @@ export async function dispatchBookingNotifications(booking: PassBookingData): Pr
 		settings.default_country_code || '91'
 	);
 	const caption = buildBookingCaption(booking);
-	const smsText = `Swaroop Study Hall: Seat ${booking.seat_id} confirmed for ${booking.member_name} (${booking.start_date} to ${booking.end_date}). Pass ID: ${booking.booking_code}. Show barcode on WhatsApp at reception.`;
+	const smsText = `Study Hall Booking: Seat ${booking.seat_id} confirmed for ${booking.member_name} (${booking.start_date} to ${booking.end_date}). Pass ID: ${booking.booking_code}. Show barcode on WhatsApp at reception.`;
 
 	const passPng = await generatePassPng(booking);
 
@@ -585,7 +585,7 @@ export async function sendSignupWelcome(
 	const settings = getSettingsMap();
 	const normalized = normalizePhone(phone, settings.default_country_code || '91');
 	const welcomeText = [
-		`Welcome to *Swaroop Study Hall*, ${name}!`,
+		`Welcome to *Study Hall Booking*, ${name}!`,
 		``,
 		`Your member account is active. When you book a seat, you will receive your scannable *Barcode Entry Pass* right here on WhatsApp plus an SMS alert.`,
 		``,

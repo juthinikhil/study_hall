@@ -65,7 +65,7 @@
 			</h1>
 
 			<p class="mt-5 max-w-xl text-sm leading-relaxed text-stone-300 sm:text-base">
-				Swaroop Study Hall offers <strong class="text-white">135 quiet study desks</strong> inside a
+				Study Hall Booking offers <strong class="text-white">135 quiet study desks</strong> inside a
 				33'-9" × 50'-6" climate-controlled reading room. Pick your desk on our animated live floor
 				plan and get your <strong class="text-white">WhatsApp Barcode Entry Pass</strong> + SMS alert
 				instantly.

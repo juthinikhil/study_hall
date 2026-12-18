@@ -8,7 +8,7 @@ export const load: LayoutServerLoad = async ({ cookies }) => {
 	return {
 		user,
 		hasAdmin: hasAdminAccount(),
-		hallName: settings.hall_name || 'Swaroop Study Hall',
+		hallName: settings.hall_name || 'Study Hall Booking',
 		hallAddress: settings.hall_address || 'Main Road · 33\'-9" × 50\'-6" (135 Seats)'
 	};
 };

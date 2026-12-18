@@ -164,7 +164,7 @@
 				Reserve Your Study Hall Desk
 			</h1>
 			<p class="mt-0.5 text-xs text-stone-500">
-				Interactive layout of Swaroop Study Hall only (excludes reception &amp; waiting lounge).
+				Interactive layout of Study Hall Booking only (excludes reception &amp; waiting lounge).
 				{#if loadingSeats}
 					<span class="ml-2 font-semibold text-[#C86D3B]">Refreshing...</span>
 				{/if}

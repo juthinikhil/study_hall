@@ -223,7 +223,7 @@
 					<!-- Central Aisle Pill -->
 					<rect x="240" y="390" width="400" height="50" rx="25" fill="#FAFAFA" stroke="#E2E8F0" stroke-width="1.5" />
 					<text x="440" y="412" text-anchor="middle" font-size="14" font-weight="700" fill="#0F1F1C">
-						Swaroop Study Hall · 33'-9" × 50'-6"
+						Study Hall Booking · 33'-9" × 50'-6"
 					</text>
 					<text
 						x="440"

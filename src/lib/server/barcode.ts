@@ -108,7 +108,7 @@ export async function generatePassPng(booking: PassBookingData): Promise<Buffer>
 		const barcodeDataUri = `data:image/png;base64,${barcodePng.toString('base64')}`;
 
 		const qrPayload = JSON.stringify({
-			hall: 'Swaroop Study Hall',
+			hall: 'Study Hall Booking',
 			code: booking.booking_code,
 			seat: booking.seat_id,
 			phone: booking.member_phone,
@@ -136,7 +136,7 @@ export async function generatePassPng(booking: PassBookingData): Promise<Buffer>
   <rect x="16" y="16" width="968" height="118" rx="22" fill="url(#hdr)"/>
   <rect x="16" y="106" width="968" height="28" fill="url(#hdr)"/>
 
-  <text x="52" y="64" font-size="30" font-weight="700" fill="#FAF8F5" font-family="DejaVu Sans, Segoe UI, sans-serif">SWAROOP STUDY HALL</text>
+  <text x="52" y="64" font-size="30" font-weight="700" fill="#FAF8F5" font-family="DejaVu Sans, Segoe UI, sans-serif">STUDY HALL BOOKING</text>
   <text x="52" y="96" font-size="16" fill="#D5CBB8" font-family="DejaVu Sans, Segoe UI, sans-serif">Digital Entry &amp; Seat Pass · 33'-9" × 50'-6" · PAX-135</text>
 
   <rect x="740" y="42" width="212" height="56" rx="14" fill="#C86D3B"/>
