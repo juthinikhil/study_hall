@@ -1761,26 +1761,59 @@
 								{/if}
 							</div>
 						{:else}
-							<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+							<!-- Minimalist Command Header -->
+							<div class="mb-6 flex flex-wrap items-end justify-between gap-4 border-b pb-5" style="border-color: var(--th-border);">
 								<div>
-									<div class="text-[11px] font-bold uppercase" style="color: var(--th-accent);">{site.hallName} · Command Center</div>
-									<h1 class="font-serif text-2xl font-bold sm:text-3xl">Admin, Control &amp; Reception Console</h1>
+									<div class="font-mono text-[10px] font-bold tracking-[0.2em] uppercase" style="color: var(--th-accent);">{site.hallName} · Control Panel</div>
+									<h1 class="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Workspace</h1>
+								</div>
+								<div class="flex items-center gap-2 text-xs font-mono" style="color: var(--th-muted);">
+									<span class="inline-block h-2 w-2 rounded-full bg-emerald-500"></span>
+									<span>{bookings.filter((b) => b.status !== 'cancelled').length} active bookings</span>
 								</div>
 							</div>
 
-							{#if adminToast}<div transition:slide class="mb-4 rounded-xl bg-emerald-500/15 p-3 text-xs font-bold text-emerald-700">{adminToast}</div>{/if}
-							{#if adminError}<div transition:slide class="mb-4 rounded-xl bg-rose-500/15 p-3 text-xs font-bold text-rose-700">{adminError}</div>{/if}
-
-							<div class="mb-6 flex flex-wrap gap-2 border-b pb-3" style="border-color: var(--th-border);">
-								<button type="button" onclick={() => (adminTab = 'invites')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'invites' ? 'th-btn-primary' : 'th-card border'}"><Link2 class="h-3.5 w-3.5" />Invites, Ongoing &amp; URLs</button>
-								<button type="button" onclick={() => (adminTab = 'bookings')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'bookings' ? 'th-btn-primary' : 'th-card border'}"><ScanBarcode class="h-3.5 w-3.5" />Check-In ({bookings.length})</button>
-								<button type="button" onclick={() => (adminTab = 'members')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'members' ? 'th-btn-primary' : 'th-card border'}"><Users class="h-3.5 w-3.5" />Members ({users.length})</button>
-								<button type="button" onclick={() => (adminTab = 'logbook')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'logbook' ? 'th-btn-primary' : 'th-card border'}"><BookOpenCheck class="h-3.5 w-3.5" />Logbook</button>
-								<button type="button" onclick={() => (adminTab = 'rates')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'rates' ? 'th-btn-primary' : 'th-card border'}"><IndianRupee class="h-3.5 w-3.5" />Rates</button>
-								<button type="button" onclick={() => (adminTab = 'website')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'website' ? 'th-btn-primary' : 'th-card border'}"><Palette class="h-3.5 w-3.5" />Website &amp; Theme</button>
-								<button type="button" onclick={() => (adminTab = 'alerts')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'alerts' ? 'th-btn-primary' : 'th-card border'}"><BellRing class="h-3.5 w-3.5" />Expiry ({expiringBookings.length})</button>
-								<button type="button" onclick={() => (adminTab = 'logs')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'logs' ? 'th-btn-primary' : 'th-card border'}"><Send class="h-3.5 w-3.5" />Outbox ({logs.length})</button>
+							<!-- Flat Hairline KPI Ledger Strip -->
+							<div class="th-card mb-6 grid grid-cols-2 divide-x divide-y overflow-hidden border sm:grid-cols-4 sm:divide-y-0" style="border-color: var(--th-border);">
+								<div class="px-5 py-4" style="border-color: var(--th-border);">
+									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Capacity</div>
+									<div class="mt-1 font-mono text-2xl font-bold">135</div>
+								</div>
+								<div class="px-5 py-4" style="border-color: var(--th-border);">
+									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Active Passes</div>
+									<div class="mt-1 font-mono text-2xl font-bold text-emerald-600">{bookings.filter((b) => b.status !== 'cancelled').length}</div>
+								</div>
+								<div class="px-5 py-4" style="border-color: var(--th-border);">
+									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Members</div>
+									<div class="mt-1 font-mono text-2xl font-bold">{users.length}</div>
+								</div>
+								<div class="px-5 py-4" style="border-color: var(--th-border);">
+									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Expiring</div>
+									<div class="mt-1 font-mono text-2xl font-bold" style="color: var(--th-accent);">{expiringBookings.length}</div>
+								</div>
 							</div>
+
+							{#if adminToast}<div transition:slide class="mb-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-700">{adminToast}</div>{/if}
+							{#if adminError}<div transition:slide class="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
+
+							<!-- Split Sidebar Rail + Open Canvas -->
+							<div class="flex flex-col gap-6 lg:flex-row lg:items-start">
+								<aside class="lg:w-56 lg:shrink-0 lg:sticky lg:top-20">
+									<div class="flex gap-1 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
+										<div class="hidden px-3 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">Operations</div>
+										<button type="button" onclick={() => (adminTab = 'invites')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'invites' ? 'th-rail-item-active' : ''}"><Link2 class="h-4 w-4 shrink-0" /><span>Invites &amp; URLs</span></button>
+										<button type="button" onclick={() => (adminTab = 'bookings')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'bookings' ? 'th-rail-item-active' : ''}"><ScanBarcode class="h-4 w-4 shrink-0" /><span>Check-In</span><span class="ml-auto font-mono text-[10px] opacity-70">{bookings.length}</span></button>
+										<button type="button" onclick={() => (adminTab = 'members')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'members' ? 'th-rail-item-active' : ''}"><Users class="h-4 w-4 shrink-0" /><span>Members</span><span class="ml-auto font-mono text-[10px] opacity-70">{users.length}</span></button>
+										<button type="button" onclick={() => (adminTab = 'logbook')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'logbook' ? 'th-rail-item-active' : ''}"><BookOpenCheck class="h-4 w-4 shrink-0" /><span>Logbook</span></button>
+										<div class="hidden px-3 pt-4 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">System</div>
+										<button type="button" onclick={() => (adminTab = 'rates')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'rates' ? 'th-rail-item-active' : ''}"><IndianRupee class="h-4 w-4 shrink-0" /><span>Rates</span></button>
+										<button type="button" onclick={() => (adminTab = 'website')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'website' ? 'th-rail-item-active' : ''}"><Palette class="h-4 w-4 shrink-0" /><span>Site &amp; Theme</span></button>
+										<button type="button" onclick={() => (adminTab = 'alerts')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'alerts' ? 'th-rail-item-active' : ''}"><BellRing class="h-4 w-4 shrink-0" /><span>Expiry</span><span class="ml-auto font-mono text-[10px] opacity-70">{expiringBookings.length}</span></button>
+										<button type="button" onclick={() => (adminTab = 'logs')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'logs' ? 'th-rail-item-active' : ''}"><Send class="h-4 w-4 shrink-0" /><span>Outbox</span><span class="ml-auto font-mono text-[10px] opacity-70">{logs.length}</span></button>
+									</div>
+								</aside>
+
+								<div class="min-w-0 flex-1">
 
 							{#if adminTab === 'invites'}
 								<div class="space-y-6" in:fly={{ y: 8, duration: 200 }}>
@@ -2093,6 +2126,8 @@
 									{/each}
 								</div>
 							{/if}
+								</div>
+							</div>
 						{/if}
 					</div>
 				{/if}

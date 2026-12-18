@@ -963,138 +963,105 @@
 			</div>
 		{/if}
 
-		<!-- KPI Stats Row with Animated Occupancy Meter -->
-		<div class="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
-			<div class="th-card th-card-hover rounded-3xl border p-5">
-				<div class="text-[11px] font-bold uppercase" style="color: var(--th-muted);">Occupied Today</div>
+		<!-- Hairline KPI Ledger Strip -->
+		<div
+			class="th-card mb-6 grid grid-cols-2 divide-x divide-y overflow-hidden border lg:grid-cols-5 lg:divide-y-0"
+			style="border-color: var(--th-border);"
+		>
+			<div class="px-5 py-4" style="border-color: var(--th-border);">
+				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Occupied</div>
 				<div class="mt-1 font-mono text-2xl font-bold">
-					{stats.occupiedToday} <span class="text-sm font-normal opacity-50">/ {stats.totalSeats}</span>
+					{stats.occupiedToday}<span class="text-xs font-normal opacity-45">/{stats.totalSeats}</span>
 				</div>
-				<div class="mt-2 h-1.5 overflow-hidden rounded-full bg-black/10">
+				<div class="mt-2 h-1 overflow-hidden rounded-full bg-black/10">
 					<div class="h-full rounded-full transition-all duration-700" style="width: {occupancyPct}%; background-color: var(--th-accent);"></div>
 				</div>
 			</div>
-			<div class="th-card th-card-hover rounded-3xl border p-5">
-				<div class="text-[11px] font-bold uppercase" style="color: var(--th-muted);">Available Desks</div>
+			<div class="px-5 py-4" style="border-color: var(--th-border);">
+				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Open Desks</div>
 				<div class="mt-1 font-mono text-2xl font-bold text-emerald-600">{stats.availableToday}</div>
 			</div>
-			<div class="th-card th-card-hover rounded-3xl border p-5">
-				<div class="text-[11px] font-bold uppercase" style="color: var(--th-muted);">Total Revenue</div>
+			<div class="px-5 py-4" style="border-color: var(--th-border);">
+				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Revenue</div>
 				<div class="mt-1 font-mono text-2xl font-bold">₹{stats.totalRevenueInr}</div>
 			</div>
 			<button
 				type="button"
 				onclick={() => (activeTab = 'members')}
-				class="th-card th-card-hover rounded-3xl border p-5 text-left"
+				class="px-5 py-4 text-left transition hover:opacity-80"
+				style="border-color: var(--th-border);"
 			>
-				<div class="text-[11px] font-bold uppercase" style="color: var(--th-muted);">Registered Members</div>
+				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Members</div>
 				<div class="mt-1 font-mono text-2xl font-bold">{stats.totalMembersCount}</div>
 			</button>
 			<button
 				type="button"
 				onclick={() => (activeTab = 'alerts')}
-				class="th-card th-card-hover col-span-2 rounded-3xl border p-5 text-left lg:col-span-1"
+				class="col-span-2 px-5 py-4 text-left transition hover:opacity-80 lg:col-span-1"
+				style="border-color: var(--th-border);"
 			>
-				<div class="text-[11px] font-bold uppercase" style="color: var(--th-muted);">Expiring Soon</div>
+				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Expiring</div>
 				<div class="mt-1 font-mono text-2xl font-bold" style="color: var(--th-accent);">
 					{stats.expiringSoonCount}
 				</div>
 			</button>
 		</div>
 
-		<!-- Tabs -->
-		<div class="mb-6 flex flex-wrap gap-2 border-b pb-3" style="border-color: var(--th-border);">
-			<button
-				type="button"
-				onclick={() => (activeTab = 'invites')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'invites'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<Link2 class="h-3.5 w-3.5" />
-				<span>Invites, Ongoing &amp; URLs</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'wiring')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'wiring'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<MessageSquare class="h-3.5 w-3.5" />
-				<span>WhatsApp &amp; SMS</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'bookings')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'bookings'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<ScanBarcode class="h-3.5 w-3.5" />
-				<span>Check-In &amp; Bookings ({bookings.length})</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'members')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'members'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<Users class="h-3.5 w-3.5" />
-				<span>Members &amp; Sign-Up ({stats.totalMembersCount})</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'logbook')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'logbook'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<BookOpenCheck class="h-3.5 w-3.5" />
-				<span>Logbook &amp; CSV</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'rates')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'rates'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<IndianRupee class="h-3.5 w-3.5" />
-				<span>Rates</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'website')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'website'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<Palette class="h-3.5 w-3.5" />
-				<span>Website &amp; Theme</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'alerts')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'alerts'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<BellRing class="h-3.5 w-3.5" />
-				<span>Expiry Alerts ({stats.expiringSoonCount})</span>
-			</button>
-			<button
-				type="button"
-				onclick={() => (activeTab = 'logs')}
-				class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition {activeTab === 'logs'
-					? 'th-btn-primary shadow-xs'
-					: 'th-card border opacity-80 hover:opacity-100'}"
-			>
-				<Send class="h-3.5 w-3.5" />
-				<span>Outbox ({logs.length})</span>
-			</button>
-		</div>
+		<!-- Split Sidebar Rail + Open Workspace -->
+		<div class="flex flex-col gap-6 lg:flex-row lg:items-start">
+			<aside class="lg:w-56 lg:shrink-0 lg:sticky lg:top-20">
+				<div class="flex gap-1 overflow-x-auto pb-2 lg:flex-col lg:overflow-visible lg:pb-0">
+					<div class="hidden px-3 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">
+						Operations
+					</div>
+					<button type="button" onclick={() => (activeTab = 'invites')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'invites' ? 'th-rail-item-active' : ''}">
+						<Link2 class="h-4 w-4 shrink-0" />
+						<span>Invites &amp; URLs</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'bookings')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'bookings' ? 'th-rail-item-active' : ''}">
+						<ScanBarcode class="h-4 w-4 shrink-0" />
+						<span>Check-In</span>
+						<span class="ml-auto font-mono text-[10px] opacity-65">{bookings.length}</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'members')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'members' ? 'th-rail-item-active' : ''}">
+						<Users class="h-4 w-4 shrink-0" />
+						<span>Members</span>
+						<span class="ml-auto font-mono text-[10px] opacity-65">{stats.totalMembersCount}</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'logbook')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'logbook' ? 'th-rail-item-active' : ''}">
+						<BookOpenCheck class="h-4 w-4 shrink-0" />
+						<span>Logbook</span>
+					</button>
+
+					<div class="hidden px-3 pt-4 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">
+						System
+					</div>
+					<button type="button" onclick={() => (activeTab = 'wiring')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'wiring' ? 'th-rail-item-active' : ''}">
+						<MessageSquare class="h-4 w-4 shrink-0" />
+						<span>WhatsApp &amp; SMS</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'rates')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'rates' ? 'th-rail-item-active' : ''}">
+						<IndianRupee class="h-4 w-4 shrink-0" />
+						<span>Rates</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'website')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'website' ? 'th-rail-item-active' : ''}">
+						<Palette class="h-4 w-4 shrink-0" />
+						<span>Site &amp; Theme</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'alerts')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'alerts' ? 'th-rail-item-active' : ''}">
+						<BellRing class="h-4 w-4 shrink-0" />
+						<span>Expiry Alerts</span>
+						<span class="ml-auto font-mono text-[10px] opacity-65">{stats.expiringSoonCount}</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'logs')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'logs' ? 'th-rail-item-active' : ''}">
+						<Send class="h-4 w-4 shrink-0" />
+						<span>Outbox</span>
+						<span class="ml-auto font-mono text-[10px] opacity-65">{logs.length}</span>
+					</button>
+				</div>
+			</aside>
+
+			<div class="min-w-0 flex-1">
 
 		{#if activeTab === 'invites'}
 			<InvitesPanel {shifts} onCreated={loadDashboard} />
@@ -1609,5 +1576,7 @@
 				</table>
 			</div>
 		{/if}
+			</div>
+		</div>
 	{/if}
 </div>
