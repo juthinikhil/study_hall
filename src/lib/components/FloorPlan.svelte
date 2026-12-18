@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { PILLARS, ZONES, type SeatDef } from '#lib/data/floorplan';
+	import { ZONES, type SeatDef } from '#lib/data/floorplan';
 	import { ZoomIn, ZoomOut, RotateCcw, LayoutGrid, Map as MapIcon, Zap, Sun, Lock } from '@lucide/svelte';
 
 	export interface SeatLive extends SeatDef {
@@ -200,19 +200,25 @@
 				</span>
 			</div>
 
-			{#if hoveredSeat}
-				<div class="th-muted-box inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] font-bold">
-					<span>{hoveredSeat.id}</span>
-					<span class="font-sans font-medium" style="color: var(--th-muted);">· {hoveredSeat.zoneLabel}</span>
-					<span
-						class="rounded-full px-2 py-0.5 text-[9px] uppercase {hoveredSeat.state === 'occupied'
-							? 'bg-orange-100 text-orange-800'
-							: 'bg-emerald-100 text-emerald-800'}"
-					>
-						{hoveredSeat.state === 'occupied' ? 'Studying' : 'Open'}
+			<div class="flex h-[28px] min-w-[230px] items-center justify-end">
+				{#if hoveredSeat}
+					<div class="th-muted-box inline-flex items-center gap-2 rounded-full border px-3 py-0.5 font-mono text-[11px] font-bold">
+						<span>{hoveredSeat.id}</span>
+						<span class="max-w-[130px] truncate font-sans font-medium" style="color: var(--th-muted);">· {hoveredSeat.zoneLabel}</span>
+						<span
+							class="rounded-full px-2 py-0.5 text-[9px] uppercase {hoveredSeat.state === 'occupied'
+								? 'bg-orange-500/20 text-orange-600'
+								: 'bg-emerald-500/20 text-emerald-600'}"
+						>
+							{hoveredSeat.state === 'occupied' ? 'Studying' : 'Open'}
+						</span>
+					</div>
+				{:else}
+					<span class="font-mono text-[10px] tracking-wide uppercase opacity-50">
+						Hover any desk to inspect
 					</span>
-				</div>
-			{/if}
+				{/if}
+			</div>
 		</div>
 	</div>
 
@@ -224,16 +230,14 @@
 			>
 				<svg
 					viewBox="0 0 880 1020"
-					class="h-auto w-full select-none rounded-2xl border border-stone-200/90 bg-white shadow-xs"
+					class="h-auto w-full select-none rounded-2xl transition-colors duration-300"
+					style="background-color: {lightingMode === 'night' ? '#0F172A' : 'var(--th-surface)'};"
 					role="img"
 					aria-label="Study Hall Booking 135-Desk Seating Layout"
 				>
 					<defs>
-						<pattern id="halldots" width="20" height="20" patternUnits="userSpaceOnUse">
-							<circle cx="10" cy="10" r="0.8" fill="#E7E5E4" />
-						</pattern>
-						<pattern id="closedHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-							<line x1="0" y1="0" x2="0" y2="8" stroke="#CBD5E1" stroke-width="2" />
+						<pattern id="halldots" width="22" height="22" patternUnits="userSpaceOnUse">
+							<circle cx="11" cy="11" r="0.9" style="fill: var(--th-dot);" />
 						</pattern>
 						<linearGradient id="daylightGrad" x1="0" y1="0" x2="1" y2="0">
 							<stop offset="0" stop-color="#FDE68A" stop-opacity="0" />
@@ -249,25 +253,24 @@
 						</clipPath>
 					</defs>
 
-					<!-- Study Hall Interior ONLY (33'-9" x 50'-6" · PAX-135) -->
+					<!-- Open Borderless Theme-Aware Study Hall Floor (PAX-135) -->
 					<rect
 						x="56"
 						y="48"
 						width="768"
 						height="926"
-						fill={lightingMode === 'night' ? '#1E293B' : 'url(#halldots)'}
-						stroke="#09090B"
-						stroke-width="2.5"
+						fill={lightingMode === 'night' ? '#0F172A' : 'url(#halldots)'}
+						stroke="none"
 						rx="10"
 					/>
 
-					<!-- Window Glazing Markers -->
-					<line x1="120" y1="48" x2="780" y2="48" stroke="#38BDF8" stroke-width="3.5" stroke-dasharray="18 14" opacity="0.55" />
-					<line x1="56" y1="90" x2="56" y2="930" stroke="#38BDF8" stroke-width="3.5" stroke-dasharray="18 14" opacity="0.55" />
-					<line x1="824" y1="90" x2="824" y2="930" stroke="#38BDF8" stroke-width="3.5" stroke-dasharray="18 14" opacity="0.55" />
+					<!-- Subtle Window Glazing Accents -->
+					<line x1="120" y1="48" x2="780" y2="48" stroke="#38BDF8" stroke-width="2.5" stroke-dasharray="18 14" opacity="0.35" />
+					<line x1="56" y1="90" x2="56" y2="930" stroke="#38BDF8" stroke-width="2.5" stroke-dasharray="18 14" opacity="0.35" />
+					<line x1="824" y1="90" x2="824" y2="930" stroke="#38BDF8" stroke-width="2.5" stroke-dasharray="18 14" opacity="0.35" />
 
-					<text x="440" y="28" text-anchor="middle" font-size="11" font-weight="700" fill="#94A3B8" letter-spacing="1.4">
-						NORTH WINDOWS · 3'-3" CORRIDOR
+					<text x="440" y="28" text-anchor="middle" font-size="11" font-weight="700" letter-spacing="1.4" style="fill: var(--th-muted);" opacity="0.75">
+						NORTH WINDOWS
 					</text>
 					<text
 						x="28"
@@ -275,11 +278,12 @@
 						text-anchor="middle"
 						font-size="11"
 						font-weight="700"
-						fill="#94A3B8"
 						letter-spacing="1.4"
+						style="fill: var(--th-muted);"
+						opacity="0.75"
 						transform="rotate(-90 28 510)"
 					>
-						WEST WINDOW WING · ROAD SIDE
+						WEST WINDOW WING
 					</text>
 					<text
 						x="852"
@@ -287,17 +291,18 @@
 						text-anchor="middle"
 						font-size="11"
 						font-weight="700"
-						fill="#94A3B8"
 						letter-spacing="1.4"
+						style="fill: var(--th-muted);"
+						opacity="0.75"
 						transform="rotate(90 852 510)"
 					>
 						EAST WINDOW WING
 					</text>
 
-					<!-- Central Aisle Pill -->
-					<rect x="240" y="390" width="400" height="50" rx="25" fill="#FAFAFA" stroke="#E2E8F0" stroke-width="1.5" />
-					<text x="440" y="412" text-anchor="middle" font-size="14" font-weight="700" fill="#0F1F1C">
-						Study Hall Booking · 33'-9" × 50'-6"
+					<!-- Central Aisle Pill (Theme-Aware) -->
+					<rect x="240" y="390" width="400" height="50" rx="25" style="fill: var(--th-surface-muted); stroke: var(--th-border);" stroke-width="1.2" />
+					<text x="440" y="412" text-anchor="middle" font-size="14" font-weight="700" style="fill: {lightingMode === 'night' ? '#F8FAFC' : 'var(--th-ink)'};">
+						Study Hall · 33'-9" × 50'-6"
 					</text>
 					<text
 						x="440"
@@ -305,23 +310,17 @@
 						text-anchor="middle"
 						font-size="10.5"
 						font-weight="700"
-						fill="#C86D3B"
 						font-family="monospace"
+						style="fill: var(--th-accent);"
 					>
 						PAX-135 STUDY DESKS · POWER &amp; WI-FI
 					</text>
 
 					<!-- Entry Door Marker -->
-					<rect x="340" y="966" width="110" height="12" fill="#FFFFFF" />
-					<path d="M 345 974 L 445 974" stroke="#C86D3B" stroke-width="3" stroke-dasharray="6 4" />
-					<text x="395" y="1002" text-anchor="middle" font-size="11" font-weight="700" fill="#64748B" letter-spacing="0.8">
+					<path d="M 345 974 L 445 974" stroke-width="3" stroke-dasharray="6 4" style="stroke: var(--th-accent);" />
+					<text x="395" y="1002" text-anchor="middle" font-size="11" font-weight="700" letter-spacing="0.8" style="fill: var(--th-muted);">
 						STUDY HALL ENTRY DOOR
 					</text>
-
-					<!-- Structural Red Pillars -->
-					{#each PILLARS as p}
-						<rect x={p.x} y={p.y} width={p.w} height={p.h} fill="#EF4444" rx="2" />
-					{/each}
 
 					<!-- Cozy Potted Plants around the hall perimeter -->
 					{#each HALL_PLANTS as pl}

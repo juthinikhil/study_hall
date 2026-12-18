@@ -3,6 +3,7 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import { page } from '$app/state';
 	import { fly, slide } from 'svelte/transition';
+	import TinyWalkers from '#lib/components/TinyWalkers.svelte';
 	import {
 		BookOpen,
 		LayoutGrid,
@@ -216,6 +217,8 @@
 			</div>
 		{/key}
 	</main>
+
+	<TinyWalkers />
 
 	<footer
 		class="th-card border-t py-7 text-xs"
