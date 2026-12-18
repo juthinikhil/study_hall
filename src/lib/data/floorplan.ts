@@ -80,11 +80,49 @@ export const PLANS: { id: PlanType; label: string; days: number }[] = [
 	{ id: 'monthly', label: 'Monthly Pass (30 Days)', days: 30 }
 ];
 
-export function calculatePrice(shiftId: ShiftId, planType: PlanType): number {
-	const shift = SHIFTS.find((s) => s.id === shiftId) ?? SHIFTS[2];
+export function calculatePrice(
+	shiftId: ShiftId,
+	planType: PlanType,
+	shiftsList: ShiftOption[] = SHIFTS
+): number {
+	const shift = shiftsList.find((s) => s.id === shiftId) ?? SHIFTS[2];
 	if (planType === 'daily') return shift.dailyInr;
 	if (planType === 'weekly') return shift.weeklyInr;
 	return shift.monthlyInr;
+}
+
+const RATE_KEYS = ['dailyInr', 'weeklyInr', 'monthlyInr'] as const;
+
+/**
+ * Applies admin rate overrides (settings.rates_json) on top of the default SHIFTS.
+ * Shape: { "morning": { "dailyInr": 60, "weeklyInr": 300, "monthlyInr": 800 }, ... }
+ * Invalid/missing entries silently fall back to defaults so a bad setting can never break booking.
+ */
+export function resolveShifts(ratesJson?: string | null): ShiftOption[] {
+	if (!ratesJson || !ratesJson.trim()) return SHIFTS.map((s) => ({ ...s }));
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(ratesJson);
+	} catch {
+		return SHIFTS.map((s) => ({ ...s }));
+	}
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		return SHIFTS.map((s) => ({ ...s }));
+	}
+	const rates = parsed as Record<string, Record<string, unknown>>;
+	return SHIFTS.map((s) => {
+		const override = rates[s.id];
+		const next: ShiftOption = { ...s };
+		if (override && typeof override === 'object') {
+			for (const key of RATE_KEYS) {
+				const v = override[key];
+				if (typeof v === 'number' && Number.isInteger(v) && v > 0) {
+					next[key] = v;
+				}
+			}
+		}
+		return next;
+	});
 }
 
 export function shiftsOverlap(a: ShiftId, b: ShiftId): boolean {
@@ -116,7 +154,7 @@ export function formatDisplayPhone(normalized: string): string {
 }
 
 /**
- * Red structural pillars inside Swaroop Study Hall (33'-9" x 50'-6" · PAX-135)
+ * Red structural pillars inside Study Hall Booking (33'-9" x 50'-6" · PAX-135)
  * Strictly Study Hall interior — zero reception, waiting, lift, or toilet areas.
  */
 export const PILLARS: PillarDef[] = [

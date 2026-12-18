@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types';
-import { SEATS, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
-import { db } from '#lib/server/db';
+import { SEATS, resolveShifts, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
+import { db, getSettingsMap } from '#lib/server/db';
 
 export const load: PageServerLoad = async ({ url }) => {
 	const today = new Date().toISOString().slice(0, 10);
@@ -38,12 +38,15 @@ export const load: PageServerLoad = async ({ url }) => {
 		return { ...seat, state, bookedShifts };
 	});
 
+	const settings = getSettingsMap();
 	return {
 		initialDate: today,
 		initialShift: shift,
 		initialPlan: plan as 'daily' | 'weekly' | 'monthly',
 		totalSeats: SEATS.length,
 		availableCount,
-		initialSeats: seats
+		initialSeats: seats,
+		shifts: resolveShifts(settings.rates_json),
+		bookingsPaused: settings.bookings_paused === 'true'
 	};
 };

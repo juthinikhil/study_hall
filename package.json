@@ -1,5 +1,5 @@
 {
-	"name": "swaroop-study-hall",
+	"name": "study-hall-booking",
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
@@ -33,7 +33,9 @@
 		"@resvg/resvg-wasm": "^2.6.2",
 		"@sveltejs/adapter-node": "^6.0.7",
 		"@whiskeysockets/baileys": "^7.2.4",
+		"@zxing/library": "^0.21.3",
 		"bwip-js": "^4.11.4",
+		"jsqr": "^1.4.0",
 		"qrcode": "^1.5.4"
 	}
 }

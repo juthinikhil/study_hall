@@ -1,5 +1,16 @@
 <script lang="ts">
-	import { PLANS, SHIFTS, calculatePrice, type PlanType, type ShiftId } from '#lib/data/floorplan';
+	import { goto } from '$app/navigation';
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { fly } from 'svelte/transition';
+	import FloorPlan, { type SeatLive } from '#lib/components/FloorPlan.svelte';
+	import {
+		PLANS,
+		SHIFTS,
+		ZONES,
+		calculatePrice,
+		type PlanType,
+		type ShiftId
+	} from '#lib/data/floorplan';
 	import {
 		ArrowRight,
 		Building2,
@@ -8,7 +19,7 @@
 		QrCode,
 		ShieldCheck,
 		Smartphone,
-		Sparkles,
+		Sun,
 		Users,
 		Zap
 	} from '@lucide/svelte';
@@ -16,260 +27,517 @@
 
 	let { data }: PageProps = $props();
 
-	let activeShift = $state<ShiftId>('fullday');
+	let nowHour = $state(untrack(() => data.serverHour));
+	let nowMinute = $state(untrack(() => data.serverMinute));
+	let activeShift = $state<ShiftId>(untrack(() => data.defaultShift));
 	let activePlan = $state<PlanType>('monthly');
+	let previewSeats = $state<SeatLive[]>(untrack(() => data.initialSeats));
+	let loadingPreview = $state(false);
+	let ambienceOverride = $state<'auto' | 'night' | 'theme'>('auto');
 
-	let previewPrice = $derived(calculatePrice(activeShift, activePlan));
-	let selectedShiftObj = $derived(SHIFTS.find((s) => s.id === activeShift) ?? SHIFTS[2]);
-	let occupancyPct = $derived(
-		Math.round(((data.totalSeats - data.availableCount) / data.totalSeats) * 100)
+	let activeShifts = $derived(data.shifts?.length ? data.shifts : SHIFTS);
+	let isOwlClock = $derived(nowHour >= 22 || nowHour < 6);
+	let isNightHero = $derived(
+		ambienceOverride === 'night' ? true : ambienceOverride === 'theme' ? false : isOwlClock
 	);
+
+	let sessionHeadline = $derived(
+		nowHour >= 22 || nowHour < 6
+			? 'Owl Hours. The Hall Is Yours.'
+			: nowHour < 14
+				? 'Morning Focus in Session.'
+				: 'Afternoon & Evening Quiet.'
+	);
+
+	let clockLabel = $derived(
+		`${String(nowHour).padStart(2, '0')}:${String(nowMinute).padStart(2, '0')}`
+	);
+
+	let timelinePct = $derived(
+		Math.min(100, Math.max(0, ((nowHour * 60 + nowMinute - 360) / 960) * 100))
+	);
+
+	let previewPrice = $derived(calculatePrice(activeShift, activePlan, activeShifts));
+	let selectedShiftObj = $derived(
+		activeShifts.find((s) => s.id === activeShift) ?? activeShifts[2] ?? SHIFTS[2]
+	);
+	let previewOpenCount = $derived(previewSeats.filter((s) => s.state !== 'occupied').length);
+	let occupancyPct = $derived(
+		Math.round(((data.totalSeats - previewOpenCount) / data.totalSeats) * 100)
+	);
+
+	let zoneStats = $derived(
+		ZONES.filter((z) => z.id !== 'all').map((z) => {
+			const inZone = previewSeats.filter((s) => s.zone === z.id);
+			const open = inZone.filter((s) => s.state !== 'occupied').length;
+			const total = inZone.length || 1;
+			return {
+				id: z.id,
+				label: z.label.split('(')[0].trim(),
+				open,
+				total,
+				openPct: Math.round((open / total) * 100)
+			};
+		})
+	);
+
+	let clockTimer: ReturnType<typeof setInterval> | null = null;
+	let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+	async function selectShift(shiftId: ShiftId) {
+		activeShift = shiftId;
+		await refreshPreview(shiftId);
+	}
+
+	async function refreshPreview(shiftId = activeShift) {
+		loadingPreview = true;
+		try {
+			const res = await fetch(
+				`/api/seats?date=${encodeURIComponent(data.today)}&shift=${encodeURIComponent(shiftId)}`
+			);
+			if (res.ok) {
+				const payload = await res.json();
+				previewSeats = payload.seats;
+			}
+		} catch {
+			// Keep existing seats if network briefly drops
+		} finally {
+			loadingPreview = false;
+		}
+	}
+
+	onMount(() => {
+		const syncClock = () => {
+			const d = new Date();
+			nowHour = d.getHours();
+			nowMinute = d.getMinutes();
+		};
+		syncClock();
+		clockTimer = setInterval(syncClock, 30_000);
+		pollTimer = setInterval(() => {
+			if (document.visibilityState === 'visible') {
+				refreshPreview(activeShift);
+			}
+		}, 45_000);
+	});
+
+	onDestroy(() => {
+		if (clockTimer) clearInterval(clockTimer);
+		if (pollTimer) clearInterval(pollTimer);
+	});
 </script>
 
-<!-- Dynamic Dark-Emerald Hero + Interactive Live Pass & Price Calculator -->
-<section class="relative overflow-hidden bg-[#0A1614] text-white">
+<!-- The Living Reading Room: Theme-Synced / Owl-Night Surface + Real Floor Plan -->
+<section
+	class="relative overflow-hidden border-b transition-colors duration-700"
+	style={isNightHero
+		? 'border-color: rgba(255,255,255,0.12); background-color: #0A1614; color: #FAF8F5;'
+		: 'border-color: var(--th-border); background-color: var(--th-bg); color: var(--th-ink);'}
+>
+	<!-- Subtle Architectural Blueprint Dot Grid -->
 	<div
-		class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(200,109,59,0.26),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(16,185,129,0.16),transparent_55%)]"
+		class="pointer-events-none absolute inset-0 transition-opacity duration-700"
+		style="background-image: radial-gradient({isNightHero
+			? 'rgba(255,255,255,0.14)'
+			: 'var(--th-dot)'} 1px, transparent 1px); background-size: 22px 22px;"
 	></div>
 	<div
-		class="pointer-events-none absolute inset-0 opacity-20"
-		style="background-image: radial-gradient(rgba(255,255,255,0.25) 1px, transparent 1px); background-size: 24px 24px;"
+		class="pointer-events-none absolute inset-0 transition-opacity duration-700"
+		style="background: radial-gradient(ellipse at top right, {isNightHero
+			? 'rgba(200,109,59,0.22)'
+			: 'var(--th-glow)'}, transparent 58%);"
 	></div>
 
-	<div
-		class="relative mx-auto grid max-w-[1440px] gap-10 px-4 py-14 sm:px-6 sm:py-20 lg:grid-cols-12 lg:items-center lg:px-8"
-	>
-		<div class="lg:col-span-7">
-			<!-- Live Occupancy Pill + Bar -->
-			<div
-				class="inline-flex items-center gap-3 rounded-full border border-white/15 bg-white/10 px-4 py-1.5 text-xs font-semibold backdrop-blur-md"
-			>
-				<span class="relative flex h-2.5 w-2.5">
-					<span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
-					<span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-				</span>
-				<span class="text-emerald-300">{data.availableCount} / {data.totalSeats} Desks Open Today</span>
-				<span class="hidden h-1.5 w-16 overflow-hidden rounded-full bg-white/15 sm:inline-block">
-					<span
-						class="block h-full rounded-full bg-emerald-400 transition-all duration-700"
-						style="width: {100 - occupancyPct}%"
-					></span>
-				</span>
-			</div>
-
-			<h1 class="mt-6 font-serif text-4xl leading-[1.05] font-bold tracking-tight sm:text-6xl">
-				Deep Focus.<br />
-				<span class="bg-gradient-to-r from-[#F3B082] via-[#F9D5BA] to-white bg-clip-text text-transparent">
-					Reserved in 10 Seconds.
-				</span>
-			</h1>
-
-			<p class="mt-5 max-w-xl text-sm leading-relaxed text-stone-300 sm:text-base">
-				Study Hall Booking offers <strong class="text-white">135 quiet study desks</strong> inside a
-				33'-9" × 50'-6" climate-controlled reading room. Pick your desk on our animated live floor
-				plan and get your <strong class="text-white">WhatsApp Barcode Entry Pass</strong> + SMS alert
-				instantly.
-			</p>
-
-			<!-- Interactive Shift & Plan Live Calculator -->
-			<div class="mt-7 max-w-xl rounded-3xl border border-white/15 bg-white/8 p-4 backdrop-blur-xl sm:p-5">
+	<div class="relative mx-auto max-w-[1440px] px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+		<div class="grid gap-8 lg:grid-cols-12 lg:items-start">
+			<!-- Left Column: Live Hall Clock, Shift Timeline & Ticket-Stub Pass Estimator -->
+			<div class="lg:col-span-6" in:fly={{ y: 12, duration: 280 }}>
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<span class="text-[11px] font-bold tracking-widest text-[#F3B082] uppercase">
-						Interactive Pass Estimator
-					</span>
-					<span class="font-mono text-xs text-stone-300">{selectedShiftObj.timing}</span>
-				</div>
-
-				<div class="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-					{#each SHIFTS as s}
-						<button
-							type="button"
-							onclick={() => (activeShift = s.id)}
-							class="rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-all {activeShift ===
-							s.id
-								? 'bg-[#C86D3B] text-white shadow-md'
-								: 'bg-white/5 text-stone-300 hover:bg-white/12'}"
-						>
-							<div class="truncate">{s.label.split(' ')[0]}</div>
-							<div class="font-mono text-[10px] opacity-80">₹{s.monthlyInr}/mo</div>
-						</button>
-					{/each}
-				</div>
-
-				<div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-					<div class="inline-flex rounded-xl bg-black/30 p-1">
-						{#each PLANS as p}
-							<button
-								type="button"
-								onclick={() => (activePlan = p.id)}
-								class="rounded-lg px-3 py-1.5 text-[11px] font-bold transition {activePlan === p.id
-									? 'bg-white text-[#0A1614]'
-									: 'text-stone-300 hover:text-white'}"
-							>
-								{p.id.toUpperCase()}
-							</button>
-						{/each}
-					</div>
-
-					<a
-						href={`/book?shift=${activeShift}&plan=${activePlan}`}
-						class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-[#071311] shadow-lg shadow-emerald-500/20 transition hover:-translate-y-0.5 hover:bg-emerald-400"
+					<div
+						class="inline-flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors"
+						style={isNightHero
+							? 'border-color: rgba(255,255,255,0.16); background: rgba(255,255,255,0.08); color: #6ee7b7;'
+							: 'border-color: var(--th-border); background: var(--th-surface); color: var(--th-ink);'}
 					>
-						<span>Book for ₹{previewPrice}</span>
-						<ArrowRight class="h-4 w-4" />
-					</a>
-				</div>
-			</div>
-		</div>
-
-		<!-- Animated Glassmorphic Digital Pass Preview -->
-		<div class="lg:col-span-5">
-			<div
-				class="relative rounded-3xl border border-white/15 bg-gradient-to-b from-white/12 to-white/5 p-6 shadow-2xl backdrop-blur-2xl"
-			>
-				<div class="flex items-center justify-between border-b border-white/10 pb-4">
-					<div>
-						<div class="text-[10px] font-bold tracking-widest text-[#F3B082] uppercase">
-							WhatsApp Instant Delivery
-						</div>
-						<div class="mt-0.5 font-serif text-xl font-bold">Digital Entry Pass</div>
-					</div>
-					<span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 font-mono text-[11px] font-bold text-emerald-300">
-						<span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
-						LIVE PASS
-					</span>
-				</div>
-
-				<div class="mt-4 space-y-2.5 rounded-2xl bg-[#07100E]/90 p-4 text-xs">
-					<div class="flex items-center justify-between">
-						<span class="text-stone-400">Desk Selected</span>
-						<span class="font-mono font-bold text-[#F3B082]">S-024 · Pod B (North)</span>
-					</div>
-					<div class="flex items-center justify-between">
-						<span class="text-stone-400">Shift &amp; Plan</span>
-						<span class="font-semibold text-white">
-							{selectedShiftObj.label} · ₹{previewPrice}
+						<span class="relative flex h-2 w-2">
+							<span
+								class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"
+							></span>
+							<span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-500"></span>
+						</span>
+						<span class="font-mono font-bold">{clockLabel}</span>
+						<span class="opacity-40">·</span>
+						<span>
+							<strong>{previewOpenCount}</strong> / {data.totalSeats} Desks Open ({occupancyPct}% filled)
 						</span>
 					</div>
-					<div class="flex items-center justify-between">
-						<span class="text-stone-400">Check-In</span>
-						<span class="font-semibold text-emerald-300">Scan Barcode at Reception</span>
+
+					<button
+						type="button"
+						onclick={() => (ambienceOverride = isNightHero ? 'theme' : 'night')}
+						class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[10px] font-bold uppercase transition"
+						style={isNightHero
+							? 'border-color: rgba(255,255,255,0.16); background: rgba(255,255,255,0.08); color: #F3B082;'
+							: 'border-color: var(--th-border); background: var(--th-surface); color: var(--th-muted);'}
+						title="Preview theme daylight or owl-hours lighting"
+					>
+						<Sun class="h-3 w-3" />
+						<span>{isNightHero ? 'Theme View' : 'Owl Night View'}</span>
+					</button>
+				</div>
+
+				<h1 class="mt-5 font-serif text-4xl leading-[1.06] font-bold tracking-tight sm:text-5xl lg:text-[3.4rem]">
+					{sessionHeadline}<br />
+					<span style="color: {isNightHero ? '#F0A97A' : 'var(--th-accent)'};">
+						Pick Your Desk Live.
+					</span>
+				</h1>
+
+				<p
+					class="mt-3.5 max-w-xl text-sm leading-relaxed sm:text-base"
+					style="color: {isNightHero ? '#d6d3d1' : 'var(--th-muted)'};"
+				>
+					33'-9" × 50'-6" climate-controlled reading hall with <strong>135 numbered desks</strong>.
+					Tap any lit-lamp desk on the blueprint to reserve and receive an instant
+					<strong>WhatsApp Barcode Entry Pass</strong>.
+				</p>
+
+				<!-- Live Shift Timeline Ribbon (06:00 -> 22:00 + 24x7 Owl) -->
+				<div
+					class="mt-6 rounded-2xl border p-4 transition-colors"
+					style={isNightHero
+						? 'border-color: rgba(255,255,255,0.15); background: rgba(255,255,255,0.06); backdrop-filter: blur(12px);'
+						: 'border-color: var(--th-border); background: var(--th-surface);'}
+				>
+					<div class="flex items-center justify-between text-[11px]">
+						<span
+							class="inline-flex items-center gap-1.5 font-mono font-bold tracking-wider uppercase"
+							style="color: {isNightHero ? '#F0A97A' : 'var(--th-accent)'};"
+						>
+							<Clock class="h-3.5 w-3.5" />
+							Live Shift Timeline
+						</span>
+						<span class="font-mono text-[11px] opacity-70">
+							{isOwlClock ? 'Now: Owl Window (22:00–06:00)' : `Hall Day · ${clockLabel}`}
+						</span>
 					</div>
 
-					<!-- Animated Laser-Sweep Barcode Box -->
-					<div class="relative mt-3 overflow-hidden rounded-xl bg-white px-4 py-3.5 text-[#0F1F1C]">
-						<div class="scan-beam pointer-events-none absolute inset-x-0 top-1 h-0.5 bg-rose-500/80 shadow-[0_0_8px_#f43f5e]"></div>
-						<div class="flex items-center justify-between">
-							<div>
-								<div class="font-mono text-[10px] font-bold text-stone-400">CODE128 + QR</div>
-								<div class="font-mono text-sm font-bold tracking-wider">SSH-2612-8492</div>
+					<!-- Daytime Progress Bar (06:00 -> 22:00) -->
+					<div class="relative mt-3">
+						<div
+							class="grid grid-cols-2 gap-1 rounded-xl p-1"
+							style="background: {isNightHero ? 'rgba(0,0,0,0.35)' : 'var(--th-surface-muted)'};"
+						>
+							<button
+								type="button"
+								onclick={() => selectShift('morning')}
+								class="rounded-lg px-3 py-2 text-left transition {activeShift === 'morning'
+									? 'th-btn-primary shadow-xs'
+									: 'opacity-80 hover:opacity-100'}"
+							>
+								<div class="flex items-center justify-between text-[11px] font-bold">
+									<span>06:00–14:00 Morning</span>
+									<span class="font-mono text-emerald-500">{data.perShift.morning} open</span>
+								</div>
+							</button>
+							<button
+								type="button"
+								onclick={() => selectShift('evening')}
+								class="rounded-lg px-3 py-2 text-left transition {activeShift === 'evening'
+									? 'th-btn-primary shadow-xs'
+									: 'opacity-80 hover:opacity-100'}"
+							>
+								<div class="flex items-center justify-between text-[11px] font-bold">
+									<span>14:00–22:00 Evening</span>
+									<span class="font-mono text-emerald-500">{data.perShift.evening} open</span>
+								</div>
+							</button>
+						</div>
+
+						{#if !isOwlClock}
+							<div
+								class="pointer-events-none relative mt-1.5 h-2 rounded-full"
+								style="background: {isNightHero ? 'rgba(255,255,255,0.12)' : 'var(--th-surface-muted)'};"
+							>
+								<div
+									class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-[#C86D3B] transition-all duration-1000 ease-linear"
+									style="width: {timelinePct}%"
+								></div>
+								<span
+									class="absolute -top-0.5 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-white shadow-xs transition-[left] duration-1000 ease-linear"
+									style="left: {timelinePct}%; background-color: var(--th-accent);"
+								></span>
 							</div>
-							<div class="flex items-center gap-0.5">
-								{#each [3, 1, 2, 4, 1, 2, 3, 1, 2, 3, 1, 2, 4, 1] as w}
-									<span class="inline-block h-8 bg-[#0F1F1C]" style="width: {w * 1.6}px"></span>
-								{/each}
+						{/if}
+					</div>
+
+					<!-- All-Day & 24x7 Owl Bands -->
+					<div class="mt-2 grid grid-cols-2 gap-1.5">
+						<button
+							type="button"
+							onclick={() => selectShift('fullday')}
+							class="flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition"
+							style={activeShift === 'fullday'
+								? 'border-color: var(--th-accent); background-color: var(--th-accent); color: var(--th-accent-ink);'
+								: isNightHero
+									? 'border-color: rgba(255,255,255,0.12); background: rgba(255,255,255,0.05);'
+									: 'border-color: var(--th-border); background: var(--th-surface-muted);'}
+						>
+							<span>Full Day (06–22)</span>
+							<span class="font-mono text-[11px] font-bold opacity-90">
+								{data.perShift.fullday} open
+							</span>
+						</button>
+						<button
+							type="button"
+							onclick={() => selectShift('24x7')}
+							class="flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition"
+							style={activeShift === '24x7'
+								? 'border-color: var(--th-accent); background-color: var(--th-accent); color: var(--th-accent-ink);'
+								: isNightHero
+									? 'border-color: rgba(255,255,255,0.12); background: rgba(255,255,255,0.05);'
+									: 'border-color: var(--th-border); background: var(--th-surface-muted);'}
+						>
+							<span>24×7 Owl Pass</span>
+							<span class="font-mono text-[11px] font-bold opacity-90">
+								{data.perShift['24x7']} open
+							</span>
+						</button>
+					</div>
+				</div>
+
+				<!-- Perforated Reception Ticket-Stub Pass Estimator -->
+				<div
+					class="ticket-stub relative mt-5 rounded-2xl border transition-colors"
+					style={isNightHero
+						? 'border-color: rgba(255,255,255,0.15); background: #0F1F1C; color: #FFFFFF;'
+						: 'border-color: var(--th-border); background: var(--th-surface); color: var(--th-ink);'}
+				>
+					<div class="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 pb-3">
+						<div>
+							<div
+								class="font-mono text-[10px] font-bold tracking-widest uppercase"
+								style="color: {isNightHero ? '#F0A97A' : 'var(--th-accent)'};"
+							>
+								Desk Pass Ticket Stub
+							</div>
+							<div class="mt-0.5 font-serif text-lg font-bold">
+								{selectedShiftObj.label}
 							</div>
 						</div>
+						<div class="text-right">
+							<div class="font-mono text-2xl font-bold">₹{previewPrice}</div>
+							<div class="font-mono text-[10px] opacity-65">{selectedShiftObj.timing}</div>
+						</div>
+					</div>
+
+					<!-- Perforated Tear Line -->
+					<div class="relative flex items-center px-3">
+						<span
+							class="-ml-5 h-4 w-4 rounded-full border"
+							style={isNightHero
+								? 'border-color: rgba(255,255,255,0.15); background: #0A1614;'
+								: 'border-color: var(--th-border); background: var(--th-bg);'}
+						></span>
+						<div
+							class="mx-2 flex-1 border-t-2 border-dashed"
+							style="border-color: {isNightHero ? 'rgba(255,255,255,0.15)' : 'var(--th-border)'};"
+						></div>
+						<span
+							class="-mr-5 h-4 w-4 rounded-full border"
+							style={isNightHero
+								? 'border-color: rgba(255,255,255,0.15); background: #0A1614;'
+								: 'border-color: var(--th-border); background: var(--th-bg);'}
+						></span>
+					</div>
+
+					<div class="flex flex-col gap-3 px-5 pt-3 pb-4 sm:flex-row sm:items-center sm:justify-between">
+						<div
+							class="inline-flex rounded-xl p-1"
+							style="background: {isNightHero ? 'rgba(0,0,0,0.35)' : 'var(--th-surface-muted)'};"
+						>
+							{#each PLANS as p}
+								<button
+									type="button"
+									onclick={() => (activePlan = p.id)}
+									class="rounded-lg px-3 py-1.5 font-mono text-[11px] font-bold transition {activePlan ===
+									p.id
+										? 'th-btn-primary shadow-xs'
+										: 'opacity-70 hover:opacity-100'}"
+								>
+									{p.id.toUpperCase()}
+								</button>
+							{/each}
+						</div>
+
+						<a
+							href={`/book?shift=${activeShift}&plan=${activePlan}`}
+							class="th-btn-accent inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold shadow-sm"
+						>
+							<span>Reserve for ₹{previewPrice}</span>
+							<ArrowRight class="h-4 w-4" />
+						</a>
 					</div>
 				</div>
+			</div>
 
-				<div class="mt-4 flex items-center justify-between text-xs text-stone-300">
-					<span class="inline-flex items-center gap-1.5">
-						<MessageSquare class="h-3.5 w-3.5 text-emerald-400" />
-						WhatsApp Pass PNG
+			<!-- Right Column: Live Architectural 135-Desk Hall Blueprint -->
+			<div class="lg:col-span-6" in:fly={{ y: 14, duration: 300, delay: 60 }}>
+				<div
+					class="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs"
+					style="color: {isNightHero ? '#d6d3d1' : 'var(--th-muted)'};"
+				>
+					<span class="inline-flex items-center gap-2 font-mono text-[11px] font-bold uppercase">
+						<span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+						<span>
+							Live Floor · {selectedShiftObj.label}
+							{#if loadingPreview}
+								<span class="ml-1" style="color: var(--th-accent);">updating...</span>
+							{/if}
+						</span>
 					</span>
-					<span class="inline-flex items-center gap-1.5">
-						<Smartphone class="h-3.5 w-3.5 text-[#F3B082]" />
-						SMS Alert
-					</span>
-					<a href="/user" class="inline-flex items-center gap-1 font-bold text-white hover:text-[#F3B082]">
-						<QrCode class="h-3.5 w-3.5" />
-						My Passes
+					<a
+						href={`/book?shift=${activeShift}&plan=${activePlan}`}
+						class="inline-flex items-center gap-1 font-bold underline underline-offset-4"
+					>
+						<span>Tap any desk to book</span>
+						<ArrowRight class="h-3.5 w-3.5" />
 					</a>
+				</div>
+
+				<div class="rounded-3xl shadow-xl ring-1 ring-black/10">
+					<FloorPlan
+						readOnly={true}
+						seats={previewSeats}
+						onSelect={(seat) =>
+							goto(`/book?shift=${activeShift}&plan=${activePlan}&seat=${seat.id}`)}
+					/>
 				</div>
 			</div>
 		</div>
 	</div>
 </section>
 
-<!-- Bento Highlights -->
-<section class="mx-auto max-w-[1440px] px-4 py-12 sm:px-6 lg:px-8">
-	<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-		<div class="group rounded-3xl border border-stone-200/80 bg-white p-6 transition-all hover:-translate-y-1 hover:shadow-md">
-			<div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 transition group-hover:scale-110">
-				<Users class="h-5 w-5" />
+<!-- Architectural Hall Notice Board Ledger + Live Zone Capacity Bars -->
+<section class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
+	<div class="th-card rounded-3xl border p-5 shadow-2xs sm:p-6">
+		<div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3.5" style="border-color: var(--th-border);">
+			<div class="font-mono text-[11px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">
+				Hall Ledger · Study Hall Booking Specs
 			</div>
-			<h2 class="mt-4 font-serif text-lg font-bold">135 Study Desks Only</h2>
-			<p class="mt-1.5 text-xs leading-relaxed text-stone-500">
-				Animated floor plan showing open chairs ready to book and closed/shuttered booked desks.
-			</p>
+			<div class="font-mono text-[11px]" style="color: var(--th-muted);">
+				PAX-135 · 33'-9" × 50'-6" · 3'-3" CORRIDORS
+			</div>
 		</div>
 
-		<div class="group rounded-3xl border border-stone-200/80 bg-white p-6 transition-all hover:-translate-y-1 hover:shadow-md">
-			<div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-50 text-[#C86D3B] transition group-hover:scale-110">
-				<Zap class="h-5 w-5" />
-			</div>
-			<h2 class="mt-4 font-serif text-lg font-bold">Power + Fiber Wi-Fi</h2>
-			<p class="mt-1.5 text-xs leading-relaxed text-stone-500">
-				Individual power outlet at every desk with dual-band fiber internet and quiet AC cooling.
-			</p>
+		<!-- Animated Live Zone Bars -->
+		<div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+			{#each zoneStats as z}
+				<a
+					href={`/book?shift=${activeShift}&plan=${activePlan}`}
+					class="th-muted-box th-card-hover block rounded-2xl border p-3.5"
+				>
+					<div class="flex items-center justify-between text-xs font-bold">
+						<span class="truncate">{z.label}</span>
+						<span class="font-mono text-[11px] text-emerald-600">{z.open}/{z.total}</span>
+					</div>
+					<div class="mt-2 h-2 overflow-hidden rounded-full bg-black/10">
+						<div
+							class="h-full rounded-full bg-emerald-500 transition-all duration-700"
+							style="width: {z.openPct}%"
+						></div>
+					</div>
+				</a>
+			{/each}
 		</div>
 
-		<div class="group rounded-3xl border border-stone-200/80 bg-white p-6 transition-all hover:-translate-y-1 hover:shadow-md">
-			<div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-sky-700 transition group-hover:scale-110">
-				<Building2 class="h-5 w-5" />
+		<div class="mt-5 grid gap-4 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4" style="border-color: var(--th-border);">
+			<div class="flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600">
+					<Users class="h-4.5 w-4.5" />
+				</div>
+				<div>
+					<div class="text-xs font-bold">135 Numbered Desks</div>
+					<div class="mt-0.5 text-[11px] leading-relaxed" style="color: var(--th-muted);">
+						Lit amber lamp = open desk; hatched cover = booked for your shift.
+					</div>
+				</div>
 			</div>
-			<h2 class="mt-4 font-serif text-lg font-bold">Reception, Lift &amp; Hygiene</h2>
-			<p class="mt-1.5 text-xs leading-relaxed text-stone-500">
-				12'-9" × 12'-0" waiting lounge, lift access, 3'-3" wide corridors, and clean washrooms.
-			</p>
+
+			<div class="flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/15" style="color: var(--th-accent);">
+					<Zap class="h-4.5 w-4.5" />
+				</div>
+				<div>
+					<div class="text-xs font-bold">Power + Dual-Band Wi-Fi</div>
+					<div class="mt-0.5 text-[11px] leading-relaxed" style="color: var(--th-muted);">
+						Dedicated power socket at every desk with quiet climate cooling.
+					</div>
+				</div>
+			</div>
+
+			<div class="flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600">
+					<Building2 class="h-4.5 w-4.5" />
+				</div>
+				<div>
+					<div class="text-xs font-bold">Reception &amp; Lift Access</div>
+					<div class="mt-0.5 text-[11px] leading-relaxed" style="color: var(--th-muted);">
+						12'-9" × 12'-0" reception lounge, clean washrooms, instant scan-in.
+					</div>
+				</div>
+			</div>
+
+			<div class="flex items-start gap-3">
+				<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl th-muted-box border">
+					<ShieldCheck class="h-4.5 w-4.5" style="color: var(--th-accent);" />
+				</div>
+				<div>
+					<div class="text-xs font-bold">WhatsApp + SMS Lifecycle</div>
+					<div class="mt-0.5 text-[11px] leading-relaxed" style="color: var(--th-muted);">
+						Barcode PNG on booking plus alerts on check-in, expiry, or cancellation.
+					</div>
+				</div>
+			</div>
 		</div>
 
-		<div class="group rounded-3xl border border-stone-200/80 bg-white p-6 transition-all hover:-translate-y-1 hover:shadow-md">
-			<div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-stone-100 text-[#0F1F1C] transition group-hover:scale-110">
-				<ShieldCheck class="h-5 w-5 text-[#C86D3B]" />
+		<div class="mt-5 flex flex-col items-start justify-between gap-4 border-t pt-4 sm:flex-row sm:items-center" style="border-color: var(--th-border);">
+			<div class="flex flex-wrap items-center gap-4 text-xs" style="color: var(--th-muted);">
+				<span class="inline-flex items-center gap-1.5 font-medium">
+					<MessageSquare class="h-3.5 w-3.5 text-emerald-600" />
+					WhatsApp Pass PNG
+				</span>
+				<span class="inline-flex items-center gap-1.5 font-medium">
+					<Smartphone class="h-3.5 w-3.5" style="color: var(--th-accent);" />
+					SMS Gate Alerts
+				</span>
+				<span class="inline-flex items-center gap-1.5 font-medium">
+					<QrCode class="h-3.5 w-3.5" />
+					Code128 + QR Check-in
+				</span>
 			</div>
-			<h2 class="mt-4 font-serif text-lg font-bold">WhatsApp + SMS Gate Pass</h2>
-			<p class="mt-1.5 text-xs leading-relaxed text-stone-500">
-				Instant Code128 barcode &amp; QR pass delivered to your WhatsApp and SMS upon booking.
-			</p>
-		</div>
-	</div>
-</section>
 
-<!-- Quick Action Bar -->
-<section class="mx-auto max-w-[1440px] px-4 pb-14 sm:px-6 lg:px-8">
-	<div
-		class="flex flex-col items-start justify-between gap-6 rounded-3xl border border-stone-200 bg-white p-7 shadow-2xs sm:p-10 lg:flex-row lg:items-center"
-	>
-		<div>
-			<div class="inline-flex items-center gap-1.5 text-xs font-bold text-[#C86D3B] uppercase">
-				<Sparkles class="h-4 w-4" />
-				<span>3-Step Instant Booking</span>
+			<div class="flex flex-wrap gap-2.5">
+				<a
+					href="/book"
+					class="th-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold"
+				>
+					<span>Open Full 135-Desk Map</span>
+					<ArrowRight class="h-3.5 w-3.5" />
+				</a>
+				<a
+					href="/user"
+					class="th-muted-box inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-bold hover:opacity-85"
+				>
+					<span>Member Passes</span>
+				</a>
+				<a
+					href="/admin"
+					class="th-muted-box inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-bold hover:opacity-85"
+				>
+					<span>Admin Console</span>
+				</a>
 			</div>
-			<h2 class="mt-1.5 font-serif text-2xl font-bold text-[#0F1F1C] sm:text-3xl">
-				Pick your desk on the interactive 135-seat map
-			</h2>
-			<p class="mt-1 text-xs text-stone-500 sm:text-sm">
-				Separate portals for <a href="/book" class="font-bold underline">Seat Booking</a>,
-				<a href="/user" class="font-bold underline">Members</a>, and
-				<a href="/admin" class="font-bold underline">Hall Admin</a>.
-			</p>
-		</div>
-		<div class="flex flex-wrap gap-3">
-			<a
-				href="/book"
-				class="inline-flex items-center gap-2 rounded-2xl bg-[#0F1F1C] px-6 py-3.5 text-sm font-bold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#1B3530]"
-			>
-				<span>Open Seat Map</span>
-				<ArrowRight class="h-4 w-4" />
-			</a>
-			<a
-				href="/user"
-				class="inline-flex items-center gap-2 rounded-2xl border border-stone-200 bg-stone-50 px-5 py-3.5 text-sm font-semibold text-[#0F1F1C] transition hover:bg-stone-100"
-			>
-				<span>Member Portal</span>
-			</a>
 		</div>
 	</div>
 </section>

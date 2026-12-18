@@ -5,6 +5,7 @@ import {
 	SEATS,
 	addDaysIso,
 	calculatePrice,
+	resolveShifts,
 	shiftsOverlap,
 	type PlanType,
 	type ShiftId
@@ -62,6 +63,13 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
 	const settings = getSettingsMap();
 	const country = settings.default_country_code || '91';
+
+	if (settings.bookings_paused === 'true') {
+		return json(
+			{ error: 'Online bookings are temporarily paused by the hall admin. Please contact reception or try again later.' },
+			{ status: 423 }
+		);
+	}
 
 	const seatId = String(body.seatId || '').trim().toUpperCase();
 	const shift = String(body.shift || 'fullday') as ShiftId;
@@ -124,7 +132,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
 	const days = planType === 'daily' ? 1 : planType === 'weekly' ? 7 : 30;
 	const endDate = addDaysIso(startDate, days);
-	const amountInr = calculatePrice(shift, planType);
+	const amountInr = calculatePrice(shift, planType, resolveShifts(settings.rates_json));
 
 	const bookingCode = `SSH-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-${crypto.randomInt(
 		1000,

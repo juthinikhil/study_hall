@@ -1,13 +1,17 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { SEATS, type ShiftId } from '#lib/data/floorplan';
+import { SEATS, SHIFTS, resolveShifts, type ShiftId } from '#lib/data/floorplan';
+import { THEME_PROFILES, isThemeId } from '#lib/data/themes';
 import { getUserFromCookies } from '#lib/server/auth';
 import { db, getSettingsMap, hasAdminAccount, setSetting } from '#lib/server/db';
+import { getExpiringBookings, getExpiryDaysAhead, runExpirySweep } from '#lib/server/expiry';
 import {
 	connectWhatsApp,
 	disconnectWhatsApp,
 	dispatchBookingNotifications,
 	getWhatsAppStatus,
+	sendCancellationAlert,
+	sendCheckinAlert,
 	sendSmsAlert
 } from '#lib/server/messaging';
 import { validatePhone } from '#lib/validation';
@@ -17,6 +21,21 @@ function requireAdmin(cookies: Parameters<RequestHandler>[0]['cookies']) {
 	if (!user || user.role !== 'admin') return null;
 	return user;
 }
+
+type BookingRow = {
+	id: number;
+	booking_code: string;
+	member_name: string;
+	member_phone: string;
+	seat_id: string;
+	shift: ShiftId;
+	plan_type: string;
+	start_date: string;
+	end_date: string;
+	amount_inr: number;
+	status: string;
+	checked_in_at: string | null;
+};
 
 export const GET: RequestHandler = async ({ cookies }) => {
 	const admin = requireAdmin(cookies);
@@ -44,6 +63,12 @@ export const GET: RequestHandler = async ({ cookies }) => {
 		.prepare("SELECT COALESCE(SUM(amount_inr), 0) AS total FROM bookings WHERE status != 'cancelled'")
 		.get() as { total: number };
 
+	const membersRow = db
+		.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'member'")
+		.get() as { cnt: number };
+
+	const expiringBookings = getExpiringBookings(getExpiryDaysAhead());
+
 	return json({
 		admin,
 		settings,
@@ -54,8 +79,13 @@ export const GET: RequestHandler = async ({ cookies }) => {
 			totalSeats: SEATS.length,
 			occupiedToday: activeToday.cnt,
 			availableToday: SEATS.length - activeToday.cnt,
-			totalRevenueInr: revenueRow.total
-		}
+			totalRevenueInr: revenueRow.total,
+			expiringSoonCount: expiringBookings.length,
+			totalMembersCount: membersRow.cnt
+		},
+		shifts: resolveShifts(settings.rates_json),
+		themeProfiles: THEME_PROFILES,
+		expiringBookings
 	});
 };
 
@@ -92,7 +122,15 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			'sms_webhook_url',
 			'sms_webhook_secret',
 			'send_admin_copy',
-			'auto_send_on_signup'
+			'auto_send_on_signup',
+			'hall_tagline',
+			'color_profile',
+			'rates_json',
+			'banner_enabled',
+			'banner_text',
+			'bookings_paused',
+			'expiry_alerts_auto',
+			'expiry_alert_days'
 		];
 		const incoming = (body.settings || {}) as Record<string, unknown>;
 		for (const key of allowedKeys) {
@@ -105,10 +143,70 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 					}
 					val = phoneCheck.normalized;
 				}
+				if (key === 'color_profile' && !isThemeId(val)) {
+					return json({ error: 'Unknown color profile.' }, { status: 400 });
+				}
+				if (key === 'hall_tagline' && val.length > 120) {
+					return json({ error: 'Tagline must be 120 characters or fewer.' }, { status: 400 });
+				}
+				if (key === 'banner_text' && val.length > 300) {
+					return json({ error: 'Banner text must be 300 characters or fewer.' }, { status: 400 });
+				}
+				if (key === 'banner_enabled' || key === 'bookings_paused' || key === 'expiry_alerts_auto') {
+					val = val === 'true' ? 'true' : 'false';
+				}
+				if (key === 'expiry_alert_days') {
+					const days = Number.parseInt(val, 10);
+					if (!Number.isFinite(days) || days < 0 || days > 7) {
+						return json({ error: 'Expiry alert days must be between 0 and 7.' }, { status: 400 });
+					}
+					val = String(days);
+				}
+				if (key === 'rates_json' && val) {
+					let parsed: unknown;
+					try {
+						parsed = JSON.parse(val);
+					} catch {
+						return json({ error: 'Rates must be valid JSON.' }, { status: 400 });
+					}
+					if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+						return json({ error: 'Rates must be a JSON object keyed by shift ID.' }, { status: 400 });
+					}
+					for (const [shiftId, rates] of Object.entries(parsed as Record<string, unknown>)) {
+						if (!SHIFTS.some((s) => s.id === shiftId)) {
+							return json({ error: `Unknown shift "${shiftId}" in rates.` }, { status: 400 });
+						}
+						if (!rates || typeof rates !== 'object' || Array.isArray(rates)) {
+							return json({ error: `Rates for "${shiftId}" must be an object.` }, { status: 400 });
+						}
+						for (const [rateKey, rateVal] of Object.entries(rates as Record<string, unknown>)) {
+							if (!['dailyInr', 'weeklyInr', 'monthlyInr'].includes(rateKey)) {
+								return json({ error: `Unknown rate "${rateKey}" for shift "${shiftId}".` }, { status: 400 });
+							}
+							if (
+								typeof rateVal !== 'number' ||
+								!Number.isInteger(rateVal) ||
+								rateVal <= 0 ||
+								rateVal > 100000
+							) {
+								return json(
+									{ error: `Rate "${rateKey}" for "${shiftId}" must be a positive whole rupee amount (max ₹1,00,000).` },
+									{ status: 400 }
+								);
+							}
+						}
+					}
+				}
 				setSetting(key, val);
 			}
 		}
-		return json({ ok: true, settings: getSettingsMap() });
+		const updated = getSettingsMap();
+		return json({ ok: true, settings: updated, shifts: resolveShifts(updated.rates_json) });
+	}
+
+	if (action === 'send_expiry_alerts') {
+		const result = await runExpirySweep(true);
+		return json({ ok: true, sentCount: result.sentCount, skippedCount: result.skippedCount });
 	}
 
 	if (action === 'wa_pair_phone') {
@@ -164,7 +262,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		const res = await dispatchBookingNotifications(testBooking);
 		await sendSmsAlert(
 			targetPhone,
-			`Swaroop Study Hall test alert OK! Pass ${testBooking.booking_code} wired successfully.`,
+			`Study Hall Booking test alert OK! Pass ${testBooking.booking_code} wired successfully.`,
 			testBooking.booking_code
 		);
 		return json({ ok: true, result: res, testCode: testBooking.booking_code });
@@ -173,25 +271,48 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (action === 'checkin') {
 		const code = String(body.bookingCode || '').trim().toUpperCase();
 		const row = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
-			| { id: number; status: string; seat_id: string; member_name: string }
+			| BookingRow
 			| undefined;
 		if (!row) return json({ error: `Pass ${code} not found` }, { status: 404 });
 		if (row.status === 'cancelled') {
 			return json({ error: `Pass ${code} was cancelled` }, { status: 400 });
 		}
+		if (row.status === 'checked_in') {
+			return json(
+				{ error: `Pass ${code} already checked in at ${row.checked_in_at}` },
+				{ status: 409 }
+			);
+		}
 		db.prepare(
 			"UPDATE bookings SET status = 'checked_in', checked_in_at = datetime('now') WHERE booking_code = ?"
 		).run(code);
-		return json({
-			ok: true,
-			booking: db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code)
-		});
+		const updated = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		const notifications = await sendCheckinAlert(
+			{ ...row, zone_label: SEATS.find((s) => s.id === row.seat_id)?.zoneLabel },
+			updated?.checked_in_at ?? ''
+		);
+		return json({ ok: true, booking: updated, notifications });
 	}
 
 	if (action === 'cancel_booking') {
 		const code = String(body.bookingCode || '').trim().toUpperCase();
+		const row = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		if (!row) return json({ error: `Pass ${code} not found` }, { status: 404 });
+		if (row.status === 'cancelled') {
+			return json({ error: `Pass ${code} is already cancelled` }, { status: 400 });
+		}
 		db.prepare("UPDATE bookings SET status = 'cancelled' WHERE booking_code = ?").run(code);
-		return json({ ok: true });
+		const reason = String(body.reason || '').trim();
+		const notifications = await sendCancellationAlert(
+			{ ...row, zone_label: SEATS.find((s) => s.id === row.seat_id)?.zoneLabel },
+			admin.name,
+			reason || undefined
+		);
+		return json({ ok: true, notifications });
 	}
 
 	if (action === 'resend_pass') {

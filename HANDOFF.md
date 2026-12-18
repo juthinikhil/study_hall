@@ -11,13 +11,13 @@ Use this document to continue development, testing, or operations directly on th
   - Built from `pages/` via `vite.pages.config.ts` (`base: '/study_hall/'`) and `.github/workflows/pages.yml`.
   - Uses `#home`, `#book`, `#user`, `#admin` hash routes with `localStorage` persistence + `wa.me` / `sms:` triggers.
 - **Ubuntu Production / Dev Server**: `http://192.168.31.174:3100`
-  - **Project Directory**: `/home/juthi/projects/swaroop-study-hall`
-  - **Systemd Service**: `swaroop-study-hall.service` (`HOST=0.0.0.0`, `PORT=3100`, `NODE_ENV=production`)
+  - **Project Directory**: `/home/juthi/projects/study-hall-booking`
+  - **Systemd Service**: `study-hall-booking.service` (`HOST=0.0.0.0`, `PORT=3100`, `NODE_ENV=production`)
   - **Runtime**: Node `v22.22.1` (`/usr/bin/node`) using built-in `node:sqlite` (`DatabaseSync`)
-  - **SQLite Database**: `/home/juthi/projects/swaroop-study-hall/data/swaroop.db`
-  - **WhatsApp Session Dir**: `/home/juthi/projects/swaroop-study-hall/data/whatsapp-auth/`
+  - **SQLite Database**: `/home/juthi/projects/study-hall-booking/data/study-hall-booking.db`
+  - **WhatsApp Session Dir**: `/home/juthi/projects/study-hall-booking/data/whatsapp-auth/`
   - **Local AI (Ollama)**: `http://127.0.0.1:11434/api/chat` using `qwen3:4b-instruct-16k`
-- **Windows Local Copy**: `C:\Users\juthi\.gemini\antigravity\scratch\swaroop-study-hall`
+- **Windows Local Copy**: `C:\Users\juthi\.gemini\antigravity\scratch\study-hall-booking`
 
 ---
 
@@ -52,7 +52,7 @@ Use this document to continue development, testing, or operations directly on th
 
 ### Backend (`src/lib/server/` & `src/routes/api/`)
 - `src/lib/server/db.ts`: Initializes SQLite schema (`users`, `sessions`, `bookings`, `settings`, `message_logs`), enforces single-admin partial unique index (`idx_single_admin_role ON users(role) WHERE role = 'admin'`), seeds 14 sample bookings on initial boot.
-- `src/lib/server/auth.ts`: `scrypt` password hashing + `swaroop_session` `HttpOnly` cookie.
+- `src/lib/server/auth.ts`: `scrypt` password hashing + `study_hall_session` `HttpOnly` cookie.
 - `src/lib/server/barcode.ts`: `generateBarcodeSvg`, `generateBarcodePngBuffer`, `generatePassPng` (uses system DejaVu/Segoe fonts + `resvg-wasm`).
 - `src/lib/server/messaging.ts`: Baileys WhatsApp socket manager (with `sessionGeneration` guard, QR + 8-digit pairing code, `ensureAuthDir` in `saveCreds`), Meta Cloud API, Twilio, Fast2SMS, MSG91, Webhook, and Outbox simulation fallback.
 - `src/lib/server/ai.ts`: Calls local Ollama `qwen3:4b-instruct-16k` for `/api/ai-help`.
@@ -77,19 +77,19 @@ Use this document to continue development, testing, or operations directly on th
 
 ```bash
 # Check service status & live logs
-systemctl status swaroop-study-hall.service
-journalctl -u swaroop-study-hall.service -f
+systemctl status study-hall-booking.service
+journalctl -u study-hall-booking.service -f
 
 # Restart app after changes
-sudo systemctl restart swaroop-study-hall.service
+sudo systemctl restart study-hall-booking.service
 
 # Quick API health checks
 curl -s http://127.0.0.1:3100/api/seats | head -c 200
 curl -s http://127.0.0.1:11434/api/tags | head -c 200
 
 # Pull latest from GitHub (note: Ubuntu may not have npm installed globally; build locally or install npm if building on Ubuntu)
-cd /home/juthi/projects/swaroop-study-hall
+cd /home/juthi/projects/study-hall-booking
 git status
 ```
 
-> **Note on Ubuntu Node/npm**: `/usr/bin/node` (`v22.22.1`) is installed on Ubuntu, while `npm` was not installed globally at last check. Production `node_modules/` (pure JS + WASM) is already present in `/home/juthi/projects/swaroop-study-hall/node_modules`. If you want to run `npm run build` or `npx playwright test` directly on Ubuntu, install `npm` (`sudo apt update && sudo apt install -y npm`) or use `nvm`.
+> **Note on Ubuntu Node/npm**: `/usr/bin/node` (`v22.22.1`) is installed on Ubuntu, while `npm` was not installed globally at last check. Production `node_modules/` (pure JS + WASM) is already present in `/home/juthi/projects/study-hall-booking/node_modules`. If you want to run `npm run build` or `npx playwright test` directly on Ubuntu, install `npm` (`sudo apt update && sudo apt install -y npm`) or use `nvm`.

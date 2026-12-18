@@ -9,12 +9,14 @@
 
 	let {
 		seats,
-		selectedSeatId,
-		onSelect
+		selectedSeatId = null,
+		onSelect,
+		readOnly = false
 	}: {
 		seats: SeatLive[];
-		selectedSeatId: string | null;
-		onSelect: (seat: SeatLive) => void;
+		selectedSeatId?: string | null;
+		onSelect?: (seat: SeatLive) => void;
+		readOnly?: boolean;
 	} = $props();
 
 	let viewMode = $state<'blueprint' | 'grid'>('blueprint');
@@ -25,6 +27,17 @@
 	let filteredSeats = $derived(
 		activeZone === 'all' ? seats : seats.filter((s) => s.zone === activeZone)
 	);
+
+	let openCounts = $derived.by(() => {
+		const counts: Record<string, number> = { all: 0 };
+		for (const s of seats) {
+			if (s.state !== 'occupied') {
+				counts.all++;
+				counts[s.zone] = (counts[s.zone] ?? 0) + 1;
+			}
+		}
+		return counts;
+	});
 
 	function deskFill(seat: SeatLive, isSelected: boolean): string {
 		if (isSelected) return '#0F1F1C';
@@ -48,9 +61,10 @@
 	}
 </script>
 
-<div class="overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-sm">
+<div class="th-card overflow-hidden rounded-3xl border shadow-sm">
 	<!-- Dynamic Zone Pills & View Controls -->
-	<div class="flex flex-col gap-3 border-b border-stone-100 bg-white/95 p-4 backdrop-blur-md">
+	<div class="flex flex-col gap-3 border-b p-4 backdrop-blur-md" style="border-color: var(--th-border);">
+		{#if !readOnly}
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<div class="flex flex-wrap items-center gap-1.5">
 				{#each ZONES as z}
@@ -58,23 +72,24 @@
 						type="button"
 						onclick={() => (activeZone = z.id)}
 						class="rounded-full px-3 py-1.5 text-[11px] font-semibold transition-all {activeZone === z.id
-							? 'bg-[#0F1F1C] text-white shadow-xs'
-							: 'bg-stone-100 text-stone-600 hover:bg-stone-200/70 hover:text-[#0F1F1C]'}"
+							? 'th-btn-primary shadow-xs'
+							: 'th-muted-box border hover:opacity-85'}"
 					>
 						{z.label}
+						<span class="ml-1 font-mono text-[10px] opacity-70">{openCounts[z.id] ?? 0}</span>
 					</button>
 				{/each}
 			</div>
 
 			<div class="flex items-center gap-2">
-				<div class="inline-flex rounded-full border border-stone-200 bg-stone-50 p-0.5">
+				<div class="th-muted-box inline-flex rounded-full border p-0.5">
 					<button
 						type="button"
 						onclick={() => (viewMode = 'blueprint')}
 						class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition {viewMode ===
 						'blueprint'
-							? 'bg-[#0F1F1C] text-white shadow-xs'
-							: 'text-stone-600 hover:text-[#0F1F1C]'}"
+							? 'th-btn-primary shadow-xs'
+							: 'opacity-75 hover:opacity-100'}"
 					>
 						<MapIcon class="h-3.5 w-3.5" />
 						<span>Blueprint</span>
@@ -84,8 +99,8 @@
 						onclick={() => (viewMode = 'grid')}
 						class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition {viewMode ===
 						'grid'
-							? 'bg-[#0F1F1C] text-white shadow-xs'
-							: 'text-stone-600 hover:text-[#0F1F1C]'}"
+							? 'th-btn-primary shadow-xs'
+							: 'opacity-75 hover:opacity-100'}"
 					>
 						<LayoutGrid class="h-3.5 w-3.5" />
 						<span>Grid</span>
@@ -97,18 +112,18 @@
 						<button
 							type="button"
 							onclick={() => (zoom = Math.max(0.75, +(zoom - 0.15).toFixed(2)))}
-							class="rounded-full border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-100"
+							class="th-muted-box rounded-full border p-1.5 hover:opacity-80"
 							title="Zoom out"
 						>
 							<ZoomOut class="h-3.5 w-3.5" />
 						</button>
-						<span class="min-w-[38px] text-center font-mono text-[11px] font-semibold text-stone-500">
+						<span class="min-w-[38px] text-center font-mono text-[11px] font-semibold" style="color: var(--th-muted);">
 							{Math.round(zoom * 100)}%
 						</span>
 						<button
 							type="button"
 							onclick={() => (zoom = Math.min(1.5, +(zoom + 0.15).toFixed(2)))}
-							class="rounded-full border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-100"
+							class="th-muted-box rounded-full border p-1.5 hover:opacity-80"
 							title="Zoom in"
 						>
 							<ZoomIn class="h-3.5 w-3.5" />
@@ -116,7 +131,7 @@
 						<button
 							type="button"
 							onclick={() => (zoom = 1)}
-							class="rounded-full border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-100"
+							class="th-muted-box rounded-full border p-1.5 hover:opacity-80"
 							title="Reset zoom"
 						>
 							<RotateCcw class="h-3.5 w-3.5" />
@@ -125,13 +140,14 @@
 				{/if}
 			</div>
 		</div>
+		{/if}
 
 		<!-- Animated Legend + Live Hover Inspector -->
 		<div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-			<div class="flex flex-wrap items-center gap-4 font-medium text-stone-600">
+			<div class="flex flex-wrap items-center gap-4 font-medium" style="color: var(--th-muted);">
 				<span class="inline-flex items-center gap-1.5">
 					<span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
-					Open (Chair Ready)
+					Open (Lamp Lit)
 				</span>
 				<span class="inline-flex items-center gap-1.5">
 					<span class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
@@ -141,16 +157,16 @@
 					<span class="h-2.5 w-2.5 rounded-sm bg-slate-400"></span>
 					Closed / Booked
 				</span>
-				<span class="inline-flex items-center gap-1.5 font-semibold text-[#0F1F1C]">
+				<span class="inline-flex items-center gap-1.5 font-semibold" style="color: var(--th-ink);">
 					<span class="h-2.5 w-2.5 rounded-full bg-[#0F1F1C] ring-2 ring-[#C86D3B]"></span>
 					Selected
 				</span>
 			</div>
 
 			{#if hoveredSeat}
-				<div class="inline-flex items-center gap-2 rounded-full bg-stone-100 px-3 py-1 font-mono text-[11px] font-bold text-[#0F1F1C]">
+				<div class="th-muted-box inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[11px] font-bold">
 					<span>{hoveredSeat.id}</span>
-					<span class="font-sans font-medium text-stone-500">· {hoveredSeat.zoneLabel}</span>
+					<span class="font-sans font-medium" style="color: var(--th-muted);">· {hoveredSeat.zoneLabel}</span>
 					<span
 						class="rounded-full px-2 py-0.5 text-[9px] uppercase {hoveredSeat.state === 'occupied'
 							? 'bg-slate-200 text-slate-700'
@@ -164,7 +180,7 @@
 	</div>
 
 	{#if viewMode === 'blueprint'}
-		<div class="overflow-auto bg-gradient-to-b from-stone-50 to-stone-100/80 p-3 sm:p-5">
+		<div class="overflow-auto p-3 sm:p-5" style="background: var(--th-surface-muted);">
 			<div
 				class="mx-auto transition-all duration-200"
 				style="width: {Math.round(100 * zoom)}%; min-width: {zoom > 1 ? `${Math.round(680 * zoom)}px` : '100%'}; max-width: 920px;"
@@ -173,7 +189,7 @@
 					viewBox="0 0 880 1020"
 					class="h-auto w-full select-none rounded-2xl border border-stone-200/90 bg-white shadow-xs"
 					role="img"
-					aria-label="Swaroop Study Hall 135-Desk Seating Layout"
+					aria-label="Study Hall Booking 135-Desk Seating Layout"
 				>
 					<defs>
 						<pattern id="halldots" width="20" height="20" patternUnits="userSpaceOnUse">
@@ -182,6 +198,14 @@
 						<pattern id="closedHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
 							<line x1="0" y1="0" x2="0" y2="8" stroke="#CBD5E1" stroke-width="2" />
 						</pattern>
+						<linearGradient id="daylightGrad" x1="0" y1="0" x2="1" y2="0">
+							<stop offset="0" stop-color="#FDE68A" stop-opacity="0" />
+							<stop offset="0.5" stop-color="#FDE68A" stop-opacity="0.16" />
+							<stop offset="1" stop-color="#FDE68A" stop-opacity="0" />
+						</linearGradient>
+						<clipPath id="hallInterior">
+							<rect x="56" y="48" width="768" height="926" rx="10" />
+						</clipPath>
 					</defs>
 
 					<!-- Study Hall Interior ONLY (33'-9" x 50'-6" · PAX-135) -->
@@ -254,11 +278,14 @@
 						{@const isSelected = selectedSeatId === seat.id}
 						{@const isDimmed = activeZone !== 'all' && seat.zone !== activeZone}
 						{@const isClosed = seat.state === 'occupied'}
+						{@const canInteract = !isClosed && (!readOnly || Boolean(onSelect))}
 						<g
 							class="seat-node {isSelected
 								? 'seat-node-selected cursor-pointer'
 								: !isClosed
-									? 'seat-node-available cursor-pointer'
+									? canInteract
+										? 'seat-node-available cursor-pointer'
+										: 'seat-node-available cursor-default'
 									: 'cursor-not-allowed'}"
 							opacity={isDimmed ? 0.16 : 1}
 							onmouseenter={() => (hoveredSeat = seat)}
@@ -266,15 +293,15 @@
 								if (hoveredSeat?.id === seat.id) hoveredSeat = null;
 							}}
 							onclick={() => {
-								if (!isClosed) onSelect(seat);
+								if (canInteract) onSelect?.(seat);
 							}}
 							role="button"
 							tabindex="0"
 							aria-label={`Desk ${seat.id}, ${seat.zoneLabel}, ${seat.state}`}
 							onkeydown={(e) => {
-								if ((e.key === 'Enter' || e.key === ' ') && !isClosed) {
+								if ((e.key === 'Enter' || e.key === ' ') && canInteract) {
 									e.preventDefault();
-									onSelect(seat);
+									onSelect?.(seat);
 								}
 							}}
 						>
@@ -295,7 +322,7 @@
 								/>
 							{/if}
 
-							<!-- Animated Chair Silhouette (pulled out & gently moving when open, tucked/closed when booked) -->
+							<!-- Chair Silhouette (pulled out when open, slides further on hover; tucked when booked) -->
 							{#if seat.orientation === 'left'}
 								<g class="chair-part {!isClosed ? 'chair-open-left' : ''}">
 									<rect
@@ -371,10 +398,30 @@
 							</text>
 						</g>
 					{/each}
+
+					<!-- Desk lamps on open seats: 3 phase-shifted groups, opacity-only animation -->
+					{#each [0, 1, 2] as phase (phase)}
+						<g class="lamp-phase-{phase}" pointer-events="none">
+							{#each seats.filter((s) => s.state !== 'occupied' && s.num % 3 === phase) as seat (seat.id)}
+								<circle
+									cx={seat.x + seat.w - 5}
+									cy={seat.y + 5}
+									r="2.2"
+									fill="#F59E0B"
+									opacity={activeZone !== 'all' && seat.zone !== activeZone ? 0.16 : 1}
+								/>
+							{/each}
+						</g>
+					{/each}
+
+					<!-- Single daylight band drifting across the hall interior -->
+					<g clip-path="url(#hallInterior)" pointer-events="none">
+						<rect class="daylight-sweep" x="-240" y="48" width="240" height="926" fill="url(#daylightGrad)" />
+					</g>
 				</svg>
 			</div>
 			<p class="mt-2.5 text-center text-[11px] font-medium text-stone-400">
-				Open desks show an animated chair ready to pull in · Booked desks appear shuttered &amp; closed.
+				A lit lamp marks an open desk ready to book · Booked desks appear shuttered &amp; closed.
 			</p>
 		</div>
 	{:else}
@@ -385,7 +432,7 @@
 				<button
 					type="button"
 					disabled={isClosed}
-					onclick={() => onSelect(seat)}
+					onclick={() => onSelect?.(seat)}
 					class="group flex flex-col items-center justify-between rounded-2xl border p-2.5 text-left transition-all duration-200 {isSelected
 						? 'scale-105 border-2 border-[#C86D3B] bg-[#0F1F1C] text-white shadow-lg ring-4 ring-[#C86D3B]/20'
 						: isClosed

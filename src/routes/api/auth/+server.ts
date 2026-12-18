@@ -9,6 +9,7 @@ import {
 } from '#lib/server/auth';
 import { db, getSettingsMap, hasAdminAccount, setSetting } from '#lib/server/db';
 import { connectWhatsApp, sendSignupWelcome } from '#lib/server/messaging';
+import { createAndSendAdminOtp, verifyAndConsumeAdminOtp } from '#lib/server/otp';
 import { validateName, validatePassword, validatePhone } from '#lib/validation';
 
 export const GET: RequestHandler = async ({ cookies }) => {
@@ -130,7 +131,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			);
 		}
 
-		const nameCheck = validateName(String(body.name || 'Swaroop Admin'));
+		const nameCheck = validateName(String(body.name || 'Study Hall Admin'));
 		if (!nameCheck.ok) return json({ error: nameCheck.error }, { status: 400 });
 
 		const phoneCheck = validatePhone(String(body.phone || ''), country);
@@ -233,7 +234,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			return json({ error: 'No existing admin account found.' }, { status: 404 });
 		}
 
-		const nameCheck = validateName(String(body.name || 'Swaroop Admin'));
+		const nameCheck = validateName(String(body.name || 'Study Hall Admin'));
 		if (!nameCheck.ok) return json({ error: nameCheck.error }, { status: 400 });
 
 		const phoneCheck = validatePhone(String(body.phone || ''), country);
@@ -278,6 +279,76 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 				whatsapp_verified: 0
 			},
 			waStatus
+		});
+	}
+
+	if (action === 'request_admin_otp') {
+		const phoneCheck = validatePhone(String(body.phone || ''), country);
+		if (!phoneCheck.ok) return json({ error: phoneCheck.error }, { status: 400 });
+
+		const adminRow = db
+			.prepare("SELECT id FROM users WHERE phone = ? AND role = 'admin'")
+			.get(phoneCheck.normalized);
+		if (!adminRow) {
+			return json(
+				{ error: 'No admin account is registered with this phone number.' },
+				{ status: 404 }
+			);
+		}
+
+		const res = await createAndSendAdminOtp(phoneCheck.normalized);
+		if (!res.ok) return json({ error: res.error }, { status: 429 });
+		return json({
+			ok: true,
+			whatsappStatus: res.whatsappStatus,
+			smsStatus: res.smsStatus
+		});
+	}
+
+	if (action === 'reset_admin_password') {
+		const phoneCheck = validatePhone(String(body.phone || ''), country);
+		if (!phoneCheck.ok) return json({ error: phoneCheck.error }, { status: 400 });
+
+		const otp = String(body.otp || '').trim();
+		if (!/^\d{6}$/.test(otp)) {
+			return json({ error: 'Enter the 6-digit reset code sent to your WhatsApp / SMS.' }, { status: 400 });
+		}
+
+		const newPassword = String(body.newPassword || '');
+		const pwCheck = validatePassword(newPassword);
+		if (!pwCheck.ok) return json({ error: pwCheck.error }, { status: 400 });
+
+		const adminRow = db
+			.prepare("SELECT id, name, phone, email, whatsapp_verified FROM users WHERE phone = ? AND role = 'admin'")
+			.get(phoneCheck.normalized) as
+			| { id: number; name: string; phone: string; email: string; whatsapp_verified: number }
+			| undefined;
+		if (!adminRow) {
+			return json(
+				{ error: 'No admin account is registered with this phone number.' },
+				{ status: 404 }
+			);
+		}
+
+		const verify = verifyAndConsumeAdminOtp(phoneCheck.normalized, otp);
+		if (!verify.ok) return json({ error: verify.error }, { status: 401 });
+
+		db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+			hashPassword(newPassword),
+			adminRow.id
+		);
+		createSession(adminRow.id, cookies);
+
+		return json({
+			ok: true,
+			user: {
+				id: adminRow.id,
+				name: adminRow.name,
+				phone: adminRow.phone,
+				email: adminRow.email,
+				role: 'admin',
+				whatsapp_verified: adminRow.whatsapp_verified
+			}
 		});
 	}
 

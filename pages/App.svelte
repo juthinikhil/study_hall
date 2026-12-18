@@ -898,7 +898,7 @@
 							<form onsubmit={submitBooking} class="mt-4 space-y-4">
 								<label class="block">
 									<span class="mb-1 block text-xs font-bold">Full Name *</span>
-									<input type="text" required bind:value={memberName} placeholder="e.g. Karthikeya Swaroop" class="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm" />
+									<input type="text" required bind:value={memberName} placeholder="e.g. Karthikeya Rao" class="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-sm" />
 									{#if !nameCheck.ok}<span class="mt-1 flex items-center gap-1 text-[11px] text-rose-600"><AlertCircle class="h-3 w-3" /> {nameCheck.error}</span>{/if}
 								</label>
 

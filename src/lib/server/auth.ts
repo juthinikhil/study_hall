@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
 
-const SESSION_COOKIE = 'swaroop_session';
+const SESSION_COOKIE = 'study_hall_session';
 const SESSION_DAYS = 30;
 
 export interface AuthUser {

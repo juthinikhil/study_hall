@@ -1,11 +1,13 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { SEATS, SHIFTS, type ShiftId } from '#lib/data/floorplan';
+import { getUserFromCookies } from '#lib/server/auth';
 import { generateBarcodeSvg } from '#lib/server/barcode';
 import { db } from '#lib/server/db';
 
-export const load: PageServerLoad = async ({ params }) => {
+export const load: PageServerLoad = async ({ params, cookies }) => {
 	const code = params.code.trim().toUpperCase();
+	const user = getUserFromCookies(cookies);
 	const booking = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
 		| {
 				id: number;
@@ -37,6 +39,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		booking,
 		zoneLabel: seat?.zoneLabel ?? 'Main Study Hall',
 		shiftLabel: shift ? `${shift.label} (${shift.timing})` : booking.shift,
-		barcodeSvg
+		barcodeSvg,
+		isAdmin: user?.role === 'admin'
 	};
 };

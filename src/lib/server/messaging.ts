@@ -9,7 +9,7 @@ import makeWASocket, {
 import QRCode from 'qrcode';
 import { formatDisplayPhone, normalizePhone, SHIFTS } from '#lib/data/floorplan';
 import { generatePassPng, type PassBookingData } from '#lib/server/barcode';
-import { getSettingsMap, logMessage } from '#lib/server/db';
+import { db, getSettingsMap, logMessage } from '#lib/server/db';
 
 const WA_AUTH_DIR = path.resolve(process.cwd(), 'data', 'whatsapp-auth');
 
@@ -72,6 +72,9 @@ function clearAuthDir() {
 		if (fs.existsSync(WA_AUTH_DIR)) {
 			fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true });
 		}
+		// Recreate immediately: Baileys may still have in-flight key writes,
+		// and its internal writeData has no ENOENT guard (uncaught crash).
+		fs.mkdirSync(WA_AUTH_DIR, { recursive: true });
 	} catch (e) {
 		console.error('[wa] Failed clearing auth dir:', e);
 	}
@@ -197,7 +200,7 @@ export async function connectWhatsApp(options?: {
 					lastError = null;
 					const jid = socket.user?.id ?? '';
 					connectedPhone = jid.split(':')[0]?.split('@')[0] ?? null;
-					connectedName = socket.user?.name ?? 'Swaroop Study Hall';
+					connectedName = socket.user?.name ?? 'Study Hall Booking';
 				} else if (connection === 'close') {
 					const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
 					const isLoggedOut = statusCode === DisconnectReason.loggedOut;
@@ -277,6 +280,28 @@ export async function connectWhatsApp(options?: {
 if (fs.existsSync(path.join(WA_AUTH_DIR, 'creds.json'))) {
 	connectWhatsApp().catch(() => {});
 }
+
+// adapter-node emits this after closing the HTTP server on SIGTERM/SIGINT.
+// Without this, the Baileys WebSocket and reconnect timers keep the event
+// loop alive and systemd SIGKILLs the service after TimeoutStopSec.
+let shuttingDown = false;
+process.on('sveltekit:shutdown', () => {
+	if (shuttingDown) return;
+	shuttingDown = true;
+	sessionGeneration++;
+	if (reconnectTimer) {
+		clearTimeout(reconnectTimer);
+		reconnectTimer = null;
+	}
+	detachSocket(sock);
+	sock = null;
+	try {
+		db.close();
+	} catch {
+		// already closed
+	}
+	process.exit(0);
+});
 
 async function sendBaileysMessage(
 	phone: string,
@@ -375,6 +400,53 @@ async function sendTwilioMessage(
 	} catch (err: any) {
 		return { ok: false, detail: err?.message || 'Twilio network error' };
 	}
+}
+
+export type AlertStatus = 'sent' | 'simulated' | 'failed';
+
+export interface BookingAlertResult {
+	whatsappStatus: AlertStatus;
+	smsStatus: AlertStatus;
+}
+
+async function sendWhatsAppText(
+	normalizedPhone: string,
+	text: string,
+	meta: { bookingCode?: string; summary: string }
+): Promise<{ status: AlertStatus; detail: string }> {
+	const settings = getSettingsMap();
+	const provider = settings.whatsapp_provider || 'baileys';
+
+	let status: AlertStatus = 'simulated';
+	let detail = 'Logged in Outbox (WhatsApp not linked yet — pair in Admin for live delivery)';
+
+	if (provider === 'baileys') {
+		if (waState === 'connected') {
+			const res = await sendBaileysMessage(normalizedPhone, text);
+			status = res.ok ? 'sent' : 'failed';
+			detail = res.detail;
+		}
+	} else if (provider === 'cloud_api') {
+		const res = await sendCloudApiText(normalizedPhone, text, settings);
+		status = res.ok ? 'sent' : 'failed';
+		detail = res.detail;
+	} else if (provider === 'twilio') {
+		const res = await sendTwilioMessage(normalizedPhone, text, 'whatsapp', settings);
+		status = res.ok ? 'sent' : 'failed';
+		detail = res.detail;
+	}
+
+	logMessage({
+		bookingCode: meta.bookingCode,
+		channel: 'whatsapp',
+		recipient: normalizedPhone,
+		provider,
+		status,
+		summary: meta.summary,
+		detail
+	});
+
+	return { status, detail };
 }
 
 export async function sendSmsAlert(
@@ -578,6 +650,130 @@ export async function dispatchBookingNotifications(booking: PassBookingData): Pr
 	};
 }
 
+async function sendAdminAlertCopy(
+	adminText: string,
+	booking: PassBookingData,
+	normalizedMember: string,
+	summary: string
+): Promise<void> {
+	const settings = getSettingsMap();
+	const adminPhone = settings.admin_phone
+		? normalizePhone(settings.admin_phone, settings.default_country_code || '91')
+		: '';
+	if (settings.send_admin_copy !== 'true' || !adminPhone || adminPhone === normalizedMember) {
+		return;
+	}
+	try {
+		await sendWhatsAppText(adminPhone, adminText, {
+			bookingCode: booking.booking_code,
+			summary
+		});
+		await sendSmsAlert(adminPhone, adminText, booking.booking_code);
+	} catch {
+		// Admin copy is best-effort; member alert statuses must not be affected.
+	}
+}
+
+export async function sendCheckinAlert(
+	booking: PassBookingData,
+	checkedInAt: string
+): Promise<BookingAlertResult> {
+	const settings = getSettingsMap();
+	const normalized = normalizePhone(booking.member_phone, settings.default_country_code || '91');
+	const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
+	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
+
+	const waText = [
+		`*CHECKED IN — STUDY HALL BOOKING*`,
+		``,
+		`Pass: *${booking.booking_code}*`,
+		`Member: ${booking.member_name}`,
+		`Desk: *${booking.seat_id}* (${booking.zone_label || 'Main Hall'})`,
+		`Shift: ${shiftLabel}`,
+		`Time: ${checkedInAt}`,
+		``,
+		`Your desk is ready. Show this pass anytime at reception. Happy studying!`
+	].join('\n');
+	const smsText = `Study Hall Booking: ${booking.member_name} checked in at ${checkedInAt}, Desk ${booking.seat_id}. Pass ${booking.booking_code}.`;
+
+	let whatsappStatus: AlertStatus = 'failed';
+	let smsStatus: AlertStatus = 'failed';
+	try {
+		const wa = await sendWhatsAppText(normalized, waText, {
+			bookingCode: booking.booking_code,
+			summary: `Check-in alert · Desk ${booking.seat_id} · ${booking.member_name}`
+		});
+		whatsappStatus = wa.status;
+	} catch {
+		whatsappStatus = 'failed';
+	}
+	try {
+		const sms = await sendSmsAlert(normalized, smsText, booking.booking_code);
+		smsStatus = sms.status;
+	} catch {
+		smsStatus = 'failed';
+	}
+
+	await sendAdminAlertCopy(
+		`[Admin] ${booking.member_name} checked in · Desk ${booking.seat_id} · ${checkedInAt} · Pass ${booking.booking_code}`,
+		booking,
+		normalized,
+		`Admin check-in alert · ${booking.seat_id} · ${booking.member_name}`
+	);
+
+	return { whatsappStatus, smsStatus };
+}
+
+export async function sendCancellationAlert(
+	booking: PassBookingData,
+	cancelledBy: string,
+	reason?: string
+): Promise<BookingAlertResult> {
+	const settings = getSettingsMap();
+	const normalized = normalizePhone(booking.member_phone, settings.default_country_code || '91');
+	const today = new Date().toISOString().slice(0, 10);
+
+	const waText = [
+		`*BOOKING CANCELLED — STUDY HALL BOOKING*`,
+		``,
+		`Pass *${booking.booking_code}* for Desk *${booking.seat_id}* (${booking.zone_label || 'Main Hall'})`,
+		`Member: ${booking.member_name}`,
+		`Validity was: ${booking.start_date} to ${booking.end_date}`,
+		`Cancelled by ${cancelledBy} on ${today}.`,
+		...(reason ? [`Note: ${reason}`] : []),
+		``,
+		`This pass is no longer valid for entry. For refunds or rebooking, contact reception or book again online.`
+	].join('\n');
+	const smsText = `Study Hall Booking: Pass ${booking.booking_code} (Desk ${booking.seat_id}, ${booking.start_date} to ${booking.end_date}) was cancelled by admin. Contact reception for refund/rebooking.`;
+
+	let whatsappStatus: AlertStatus = 'failed';
+	let smsStatus: AlertStatus = 'failed';
+	try {
+		const wa = await sendWhatsAppText(normalized, waText, {
+			bookingCode: booking.booking_code,
+			summary: `Cancellation alert · Desk ${booking.seat_id} · ${booking.member_name}`
+		});
+		whatsappStatus = wa.status;
+	} catch {
+		whatsappStatus = 'failed';
+	}
+	try {
+		const sms = await sendSmsAlert(normalized, smsText, booking.booking_code);
+		smsStatus = sms.status;
+	} catch {
+		smsStatus = 'failed';
+	}
+
+	await sendAdminAlertCopy(
+		`[Admin] Pass ${booking.booking_code} cancelled · ${booking.member_name} · Desk ${booking.seat_id} freed${reason ? ` · ${reason}` : ''}`,
+		booking,
+		normalized,
+		`Admin cancellation alert · ${booking.seat_id} · ${booking.booking_code}`
+	);
+
+	return { whatsappStatus, smsStatus };
+}
+
 export async function sendSignupWelcome(
 	name: string,
 	phone: string
@@ -620,8 +816,95 @@ export async function sendSignupWelcome(
 
 	const smsRes = await sendSmsAlert(
 		normalized,
-		`Welcome to Swaroop Study Hall, ${name}! Your account is ready. Book your seat online to get your WhatsApp barcode pass.`
+		`Welcome to Study Hall Booking, ${name}! Your account is ready. Book your seat online to get your WhatsApp barcode pass.`
 	);
 
 	return { whatsappStatus: waStatus, smsStatus: smsRes.status };
+}
+
+export async function sendWhatsAppAlert(
+	phone: string,
+	text: string,
+	meta?: { bookingCode?: string; summary?: string }
+): Promise<{ status: AlertStatus; detail: string }> {
+	const settings = getSettingsMap();
+	const normalized = normalizePhone(phone, settings.default_country_code || '91');
+	return sendWhatsAppText(normalized, text, {
+		bookingCode: meta?.bookingCode,
+		summary: meta?.summary ?? text.slice(0, 140)
+	});
+}
+
+export async function sendPasswordOtp(
+	phone: string,
+	otp: string
+): Promise<BookingAlertResult> {
+	const waText = [
+		`*STUDY HALL BOOKING — ADMIN PASSWORD RESET*`,
+		``,
+		`Your one-time reset code: *${otp}*`,
+		`Valid for 10 minutes. Do not share this code with anyone.`,
+		``,
+		`If you did not request a password reset, please ignore this message.`
+	].join('\n');
+	const smsText = `Study Hall Booking admin reset code: ${otp}. Valid 10 min. Do not share this code.`;
+
+	let whatsappStatus: AlertStatus = 'failed';
+	let smsStatus: AlertStatus = 'failed';
+	try {
+		const wa = await sendWhatsAppAlert(phone, waText, {
+			summary: 'Admin password reset OTP'
+		});
+		whatsappStatus = wa.status;
+	} catch {
+		whatsappStatus = 'failed';
+	}
+	try {
+		const sms = await sendSmsAlert(phone, smsText);
+		smsStatus = sms.status;
+	} catch {
+		smsStatus = 'failed';
+	}
+	return { whatsappStatus, smsStatus };
+}
+
+export async function sendExpiryAlert(
+	booking: PassBookingData,
+	daysLeft: number
+): Promise<BookingAlertResult> {
+	const when = daysLeft <= 0 ? 'TODAY' : daysLeft === 1 ? 'TOMORROW' : `in ${daysLeft} days`;
+	const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
+	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
+
+	const waText = [
+		`*PASS EXPIRING ${when} — STUDY HALL BOOKING*`,
+		``,
+		`Hi ${booking.member_name}, your study desk pass expires on *${booking.end_date}*.`,
+		``,
+		`Pass: *${booking.booking_code}*`,
+		`Desk: *${booking.seat_id}* (${booking.zone_label || 'Main Hall'})`,
+		`Shift: ${shiftLabel}`,
+		``,
+		`Renew now to keep your desk: visit the hall reception or book online before ${booking.end_date}.`
+	].join('\n');
+	const smsText = `Study Hall Booking: Pass ${booking.booking_code} (Desk ${booking.seat_id}) expires ${booking.end_date} (${when.toLowerCase()}). Renew at reception or online to keep your desk.`;
+
+	let whatsappStatus: AlertStatus = 'failed';
+	let smsStatus: AlertStatus = 'failed';
+	try {
+		const wa = await sendWhatsAppAlert(booking.member_phone, waText, {
+			bookingCode: booking.booking_code,
+			summary: `Expiry alert (${when}) · Desk ${booking.seat_id} · ${booking.member_name}`
+		});
+		whatsappStatus = wa.status;
+	} catch {
+		whatsappStatus = 'failed';
+	}
+	try {
+		const sms = await sendSmsAlert(booking.member_phone, smsText, booking.booking_code);
+		smsStatus = sms.status;
+	} catch {
+		smsStatus = 'failed';
+	}
+	return { whatsappStatus, smsStatus };
 }

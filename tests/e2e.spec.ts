@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('Swaroop Study Hall E2E', () => {
+test.describe('Study Hall Booking E2E', () => {
 	test('Homepage renders hero, shift plans, and separate navigation links', async ({ page }) => {
 		await page.goto('/');
 		await expect(page.getByRole('heading', { name: /Focused Silence/i })).toBeVisible();

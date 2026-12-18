@@ -8,7 +8,7 @@ if (!fs.existsSync(DATA_DIR)) {
 	fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'swaroop.db');
+const DB_PATH = path.join(DATA_DIR, 'study-hall-booking.db');
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
@@ -72,7 +72,29 @@ CREATE TABLE IF NOT EXISTS message_logs (
 	detail TEXT DEFAULT '',
 	created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS otp_codes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	phone TEXT NOT NULL,
+	code_hash TEXT NOT NULL,
+	expires_at TEXT NOT NULL,
+	attempts INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_otp_codes_phone ON otp_codes(phone);
 `);
+
+function addColumnIfMissing(table: string, column: string, definition: string): void {
+	try {
+		db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+	} catch {
+		// column already exists
+	}
+}
+
+addColumnIfMissing('users', 'notes', "TEXT DEFAULT ''");
+addColumnIfMissing('bookings', 'expiry_alert_sent_at', 'TEXT');
 
 const DEFAULT_SETTINGS: Record<string, string> = {
 	hall_name: 'Study Hall Booking',
@@ -94,7 +116,15 @@ const DEFAULT_SETTINGS: Record<string, string> = {
 	sms_webhook_secret: '',
 	send_admin_copy: 'true',
 	auto_send_on_signup: 'true',
-	demo_seeded: 'false'
+	demo_seeded: 'false',
+	hall_tagline: 'Quiet Focus · 135 Study Desks · Barcode Entry',
+	color_profile: 'warm-parchment',
+	rates_json: '',
+	banner_enabled: 'false',
+	banner_text: '',
+	bookings_paused: 'false',
+	expiry_alerts_auto: 'true',
+	expiry_alert_days: '1'
 };
 
 const insertSettingStmt = db.prepare(

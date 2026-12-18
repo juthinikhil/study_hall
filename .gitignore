@@ -1,4 +1,5 @@
 node_modules
+/data
 
 # Output
 .output
@@ -8,6 +9,7 @@ node_modules
 .cloudflare
 /.svelte-kit
 /build
+/dist-pages
 
 # OS
 .DS_Store
@@ -22,10 +24,3 @@ Thumbs.db
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
-
-# Runtime data, WhatsApp auth & test artifacts
-/data
-/dist-pages
-/playwright-report
-/test-results
-*.tar.gz
