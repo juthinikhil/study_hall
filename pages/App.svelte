@@ -44,6 +44,7 @@
 		IndianRupee,
 		KeyRound,
 		LayoutGrid,
+		Link2,
 		Lock,
 		LogOut,
 		Megaphone,
@@ -70,7 +71,22 @@
 	} from '@lucide/svelte';
 
 	type RouteTab = 'home' | 'book' | 'user' | 'admin';
-	type AdminTab = 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs';
+	type AdminTab = 'invites' | 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs';
+
+	interface SeatInviteRecord {
+		token: string;
+		seat_id: string;
+		zone_label: string;
+		shift: ShiftId;
+		plan_type: PlanType;
+		start_date: string;
+		end_date: string;
+		amount_inr: number;
+		invitee_name: string;
+		invitee_phone: string;
+		status: 'pending' | 'claimed' | 'revoked';
+		booking_code?: string;
+	}
 
 	interface BookingRecord {
 		booking_code: string;
@@ -248,7 +264,27 @@
 	let adminToast = $state('');
 
 	// Admin Console Tabs & Sub-panel state
-	let adminTab = $state<AdminTab>('bookings');
+	let adminTab = $state<AdminTab>('invites');
+	let invites = $state<SeatInviteRecord[]>([]);
+	let inviteSubTab = $state<'invite' | 'ongoing'>('invite');
+	let copiedUrlKey = $state('');
+	let invZoneFilter = $state('all');
+	let invSeatId = $state('S-001');
+	let invShift = $state<ShiftId>('fullday');
+	let invPlan = $state<PlanType>('monthly');
+	let invStartDate = $state(todayIso());
+	let invName = $state('');
+	let invPhone = $state('');
+	let lastSpaInvite = $state<{ url: string; waUrl: string; token: string; seatId: string } | null>(null);
+	let oldName = $state('');
+	let oldPhone = $state('');
+	let oldSeatId = $state('S-001');
+	let oldShift = $state<ShiftId>('fullday');
+	let oldPlan = $state<PlanType>('monthly');
+	let oldStartDate = $state(todayIso());
+	let oldEndDate = $state(addDaysIso(todayIso(), 30));
+	let oldAmount = $state(String(calculatePrice('fullday', 'monthly')));
+	let oldNotes = $state('Ongoing member');
 	let scanCode = $state('');
 	let searchBooking = $state('');
 	let confirmingCancelCode = $state<string | null>(null);
@@ -318,6 +354,7 @@
 		}
 		adminPhone = localStorage.getItem(LS_ADMIN_PHONE) || '';
 		logs = loadJson<OutboxLog[]>(LS_LOGS, []);
+		invites = loadJson<SeatInviteRecord[]>('studyhall_spa_invites', []);
 		const savedSite = loadJson<Partial<SiteSettings>>(LS_SETTINGS, {});
 		site = { ...DEFAULT_SITE, ...savedSite };
 		if (!isThemeId(site.colorProfile)) site.colorProfile = DEFAULT_THEME;
@@ -357,6 +394,122 @@
 	function persistSite(next: SiteSettings) {
 		site = next;
 		localStorage.setItem(LS_SETTINGS, JSON.stringify(next));
+	}
+
+	function persistInvites(next: SeatInviteRecord[]) {
+		invites = next;
+		localStorage.setItem('studyhall_spa_invites', JSON.stringify(next));
+	}
+
+	async function copyUrlSpa(key: string, text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			copiedUrlKey = key;
+			setTimeout(() => {
+				if (copiedUrlKey === key) copiedUrlKey = '';
+			}, 2000);
+		} catch {
+			// ignore clipboard failures
+		}
+	}
+
+	function createInviteSpa(e: SubmitEvent) {
+		e.preventDefault();
+		adminError = '';
+		if (invName.trim() && !validateName(invName).ok) {
+			adminError = validateName(invName).error || 'Invalid name.';
+			return;
+		}
+		if (invPhone.trim() && !validatePhone(invPhone).ok) {
+			adminError = validatePhone(invPhone).error || 'Invalid phone.';
+			return;
+		}
+		const seatDef = SEATS.find((s) => s.id === invSeatId) ?? SEATS[0];
+		const days = invPlan === 'daily' ? 1 : invPlan === 'weekly' ? 7 : 30;
+		const endDate = addDaysIso(invStartDate, days);
+		const amountInr = calculatePrice(invShift, invPlan, resolveShifts(site.ratesJson));
+		const token = `INV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+		const phoneNorm = invPhone.trim() ? validatePhone(invPhone).normalized : '';
+		const rec: SeatInviteRecord = {
+			token,
+			seat_id: seatDef.id,
+			zone_label: seatDef.zoneLabel,
+			shift: invShift,
+			plan_type: invPlan,
+			start_date: invStartDate,
+			end_date: endDate,
+			amount_inr: amountInr,
+			invitee_name: invName.trim(),
+			invitee_phone: phoneNorm,
+			status: 'pending'
+		};
+		persistInvites([rec, ...invites]);
+		const base = `${window.location.origin}${window.location.pathname}`;
+		const url = `${base}?invite=${token}#user`;
+		const text = `Hello${rec.invitee_name ? ` ${rec.invitee_name}` : ''}! Your desk ${rec.seat_id} (${rec.zone_label}) at ${site.hallName} is ready. Sign up here: ${url}`;
+		const waUrl = phoneNorm
+			? `https://wa.me/${phoneNorm}?text=${encodeURIComponent(text)}`
+			: `https://wa.me/?text=${encodeURIComponent(text)}`;
+		lastSpaInvite = { url, waUrl, token, seatId: rec.seat_id };
+		invName = '';
+		invPhone = '';
+		showToast(`Invite link ready for Desk ${rec.seat_id}!`);
+	}
+
+	function revokeInviteSpa(token: string) {
+		persistInvites(
+			invites.map((i) => (i.token === token && i.status === 'pending' ? { ...i, status: 'revoked' } : i))
+		);
+		showToast(`Revoked ${token}.`);
+	}
+
+	function addOngoingSpa(e: SubmitEvent) {
+		e.preventDefault();
+		adminError = '';
+		const nCheck = validateName(oldName);
+		if (!nCheck.ok) {
+			adminError = nCheck.error || 'Enter a valid name.';
+			return;
+		}
+		const pCheck = validatePhone(oldPhone);
+		if (!pCheck.ok) {
+			adminError = pCheck.error || 'Enter a valid phone.';
+			return;
+		}
+		const seatDef = SEATS.find((s) => s.id === oldSeatId) ?? SEATS[0];
+		const code = `SSH-${oldStartDate.slice(2, 4)}${oldStartDate.slice(5, 7)}-${Math.floor(1000 + Math.random() * 9000)}`;
+		const rec: BookingRecord = {
+			booking_code: code,
+			member_name: nCheck.cleaned,
+			member_phone: pCheck.normalized,
+			seat_id: seatDef.id,
+			zone_label: seatDef.zoneLabel,
+			shift: oldShift,
+			plan_type: oldPlan,
+			start_date: oldStartDate,
+			end_date: oldEndDate,
+			amount_inr: Math.max(0, Math.round(Number(oldAmount) || 0)),
+			status: 'confirmed',
+			created_at: new Date().toISOString()
+		};
+		persistBookings([rec, ...bookings]);
+		if (!users.some((u) => u.phone === pCheck.normalized)) {
+			persistUsers([
+				...users,
+				{
+					name: nCheck.cleaned,
+					phone: pCheck.normalized,
+					email: '',
+					password: `${nCheck.cleaned.slice(0, 3)}@12345`,
+					role: 'member',
+					notes: oldNotes.trim(),
+					created_at: todayIso()
+				}
+			]);
+		}
+		oldName = '';
+		oldPhone = '';
+		showToast(`Added ongoing member ${rec.member_name} on Desk ${rec.seat_id} (${code})!`);
 	}
 
 	function addLog(entry: Omit<OutboxLog, 'time'>) {
@@ -1091,23 +1244,27 @@
 				<button type="button" onclick={() => go('home')} class="rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'home' ? 'th-muted-box border' : 'opacity-80 hover:opacity-100'}">
 					Home
 				</button>
-				<button type="button" onclick={() => go('book')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'book' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
-					<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
-					<span>Book a Seat</span>
-				</button>
-				<button type="button" onclick={() => go('user')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'user' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
-					{#if currentUser && currentUser.role !== 'admin'}
-						<Ticket class="h-4 w-4" style="color: var(--th-accent);" />
-						<span>My Passes ({currentUser.name.split(' ')[0]})</span>
-					{:else}
-						<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
-						<span>User Portal</span>
-					{/if}
-				</button>
-				<button type="button" onclick={() => go('admin')} class="th-btn-primary ml-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm">
-					<ShieldCheck class="h-4 w-4" />
-					<span>{hasAdmin ? 'Admin Console' : 'Admin Setup'}</span>
-				</button>
+				{#if hasAdmin}
+					<button type="button" onclick={() => go('book')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'book' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
+						<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
+						<span>Book a Seat</span>
+					</button>
+					<button type="button" onclick={() => go('user')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'user' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
+						{#if currentUser && currentUser.role !== 'admin'}
+							<Ticket class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>My Passes ({currentUser.name.split(' ')[0]})</span>
+						{:else}
+							<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>Sign Up / Login</span>
+						{/if}
+					</button>
+				{/if}
+				{#if !hasAdmin || isAdmin}
+					<button type="button" onclick={() => go('admin')} class="th-btn-primary ml-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm">
+						<ShieldCheck class="h-4 w-4" />
+						<span>{hasAdmin ? 'Admin Console' : 'Admin Setup'}</span>
+					</button>
+				{/if}
 				{#if currentUser}
 					<button type="button" onclick={logout} class="th-muted-box ml-1 inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold">
 						<LogOut class="h-3.5 w-3.5" />
@@ -1615,6 +1772,7 @@
 							{#if adminError}<div transition:slide class="mb-4 rounded-xl bg-rose-500/15 p-3 text-xs font-bold text-rose-700">{adminError}</div>{/if}
 
 							<div class="mb-6 flex flex-wrap gap-2 border-b pb-3" style="border-color: var(--th-border);">
+								<button type="button" onclick={() => (adminTab = 'invites')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'invites' ? 'th-btn-primary' : 'th-card border'}"><Link2 class="h-3.5 w-3.5" />Invites, Ongoing &amp; URLs</button>
 								<button type="button" onclick={() => (adminTab = 'bookings')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'bookings' ? 'th-btn-primary' : 'th-card border'}"><ScanBarcode class="h-3.5 w-3.5" />Check-In ({bookings.length})</button>
 								<button type="button" onclick={() => (adminTab = 'members')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'members' ? 'th-btn-primary' : 'th-card border'}"><Users class="h-3.5 w-3.5" />Members ({users.length})</button>
 								<button type="button" onclick={() => (adminTab = 'logbook')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'logbook' ? 'th-btn-primary' : 'th-card border'}"><BookOpenCheck class="h-3.5 w-3.5" />Logbook</button>
@@ -1624,7 +1782,119 @@
 								<button type="button" onclick={() => (adminTab = 'logs')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold {adminTab === 'logs' ? 'th-btn-primary' : 'th-card border'}"><Send class="h-3.5 w-3.5" />Outbox ({logs.length})</button>
 							</div>
 
-							{#if adminTab === 'bookings'}
+							{#if adminTab === 'invites'}
+								<div class="space-y-6" in:fly={{ y: 8, duration: 200 }}>
+									<div class="grid gap-3 md:grid-cols-3">
+										{#each [
+											{ key: 'public', label: 'Public User Sign-Up URL', hint: 'Share with joinees', url: `${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}#user` },
+											{ key: 'book', label: 'Direct 135-Desk Map URL', hint: 'Self-service booking', url: `${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}#book` },
+											{ key: 'admin', label: 'Private Admin Console URL', hint: 'Bookmark for owner', url: `${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}#admin` }
+										] as link}
+											<div class="th-card rounded-2xl border p-4 shadow-2xs">
+												<div class="text-[10px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">{link.hint}</div>
+												<div class="mt-0.5 text-xs font-bold">{link.label}</div>
+												<div class="mt-1.5 truncate font-mono text-[11px]" style="color: var(--th-muted);">{link.url}</div>
+												<button type="button" onclick={() => copyUrlSpa(link.key, link.url)} class="th-muted-box mt-3 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold">
+													{#if copiedUrlKey === link.key}<Check class="h-3.5 w-3.5 text-emerald-600" />Copied{:else}<Copy class="h-3.5 w-3.5" />Copy URL{/if}
+												</button>
+											</div>
+										{/each}
+									</div>
+
+									<div class="th-card rounded-3xl border p-5 sm:p-6">
+										<div class="th-muted-box inline-flex rounded-2xl border p-1">
+											<button type="button" onclick={() => (inviteSubTab = 'invite')} class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold {inviteSubTab === 'invite' ? 'th-btn-primary' : 'opacity-70'}"><Link2 class="h-3.5 w-3.5" />New Joinee Seat Invite</button>
+											<button type="button" onclick={() => (inviteSubTab = 'ongoing')} class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold {inviteSubTab === 'ongoing' ? 'th-btn-primary' : 'opacity-70'}"><UserPlus class="h-3.5 w-3.5" />Add Old / Ongoing Member</button>
+										</div>
+
+										{#if inviteSubTab === 'invite'}
+											<form onsubmit={createInviteSpa} class="mt-5 grid gap-3 md:grid-cols-2">
+												<select bind:value={invZoneFilter} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold">
+													{#each ZONES as z}<option value={z.id}>{z.label}</option>{/each}
+												</select>
+												<select bind:value={invSeatId} class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold">
+													{#each (invZoneFilter === 'all' ? SEATS : SEATS.filter((s) => s.zone === invZoneFilter)) as s}<option value={s.id}>{s.id} · {s.zoneLabel}</option>{/each}
+												</select>
+												<select bind:value={invShift} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold">
+													{#each activeShifts as sh}<option value={sh.id}>{sh.label}</option>{/each}
+												</select>
+												<div class="flex gap-2">
+													<select bind:value={invPlan} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
+														{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
+													</select>
+													<input type="date" bind:value={invStartDate} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold" />
+												</div>
+												<input type="text" bind:value={invName} placeholder="Prospective Student Name (optional)" class="th-input rounded-xl border px-3 py-2 text-xs" />
+												<input type="tel" bind:value={invPhone} placeholder="WhatsApp 10-digit mobile (optional)" class="th-input rounded-xl border px-3 py-2 font-mono text-xs" />
+												<div class="md:col-span-2 flex justify-end">
+													<button type="submit" class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold"><Send class="h-3.5 w-3.5" />Generate Sign-Up Link</button>
+												</div>
+											</form>
+
+											{#if lastSpaInvite}
+												<div class="th-muted-box mt-4 flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between">
+													<div class="min-w-0">
+														<div class="text-[10px] font-bold uppercase" style="color: var(--th-accent);">Invite Ready · Desk {lastSpaInvite.seatId}</div>
+														<div class="truncate font-mono text-xs font-bold">{lastSpaInvite.url}</div>
+													</div>
+													<div class="flex shrink-0 gap-2">
+														<button type="button" onclick={() => copyUrlSpa('last', lastSpaInvite!.url)} class="th-card rounded-xl border px-3 py-2 text-xs font-bold">{copiedUrlKey === 'last' ? 'Copied' : 'Copy'}</button>
+														<a href={lastSpaInvite.waUrl} target="_blank" rel="noopener noreferrer" class="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Send WhatsApp</a>
+													</div>
+												</div>
+											{/if}
+
+											{#if invites.length > 0}
+												<div class="mt-5 overflow-x-auto rounded-2xl border" style="border-color: var(--th-border);">
+													<table class="w-full text-left text-xs">
+														<thead class="th-muted-box border-b text-[10px] font-bold uppercase" style="border-color: var(--th-border); color: var(--th-muted);">
+															<tr><th class="px-4 py-2">Token</th><th class="px-4 py-2">Desk</th><th class="px-4 py-2">Joinee</th><th class="px-4 py-2">Status</th><th class="px-4 py-2 text-right">Action</th></tr>
+														</thead>
+														<tbody class="divide-y" style="border-color: var(--th-border);">
+															{#each invites as inv}
+																<tr>
+																	<td class="px-4 py-2 font-mono font-bold">{inv.token}</td>
+																	<td class="px-4 py-2 font-mono font-bold" style="color: var(--th-accent);">{inv.seat_id}</td>
+																	<td class="px-4 py-2">{inv.invitee_name || 'Anyone'}</td>
+																	<td class="px-4 py-2 uppercase text-[10px] font-bold">{inv.status}</td>
+																	<td class="px-4 py-2 text-right">
+																		{#if inv.status === 'pending'}
+																			<button type="button" onclick={() => revokeInviteSpa(inv.token)} class="rounded-lg border border-rose-300/60 bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-700">Revoke</button>
+																		{/if}
+																	</td>
+																</tr>
+															{/each}
+														</tbody>
+													</table>
+												</div>
+											{/if}
+										{:else}
+											<form onsubmit={addOngoingSpa} class="mt-5 grid gap-3 md:grid-cols-2">
+												<input type="text" required bind:value={oldName} placeholder="Member Full Name *" class="th-input rounded-xl border px-3 py-2 text-xs" />
+												<input type="tel" required bind:value={oldPhone} placeholder="10-digit WhatsApp mobile *" class="th-input rounded-xl border px-3 py-2 font-mono text-xs" />
+												<select bind:value={oldSeatId} class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold">
+													{#each SEATS as s}<option value={s.id}>{s.id} · {s.zoneLabel}</option>{/each}
+												</select>
+												<div class="flex gap-2">
+													<select bind:value={oldShift} onchange={() => (oldAmount = String(calculatePrice(oldShift, oldPlan, resolveShifts(site.ratesJson))))} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
+														{#each activeShifts as sh}<option value={sh.id}>{sh.label}</option>{/each}
+													</select>
+													<select bind:value={oldPlan} onchange={() => { const d = oldPlan === 'daily' ? 1 : oldPlan === 'weekly' ? 7 : 30; oldEndDate = addDaysIso(oldStartDate, d); oldAmount = String(calculatePrice(oldShift, oldPlan, resolveShifts(site.ratesJson))); }} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
+														{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
+													</select>
+												</div>
+												<label class="block text-[11px] font-bold">Start Date (past allowed)<input type="date" required bind:value={oldStartDate} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
+												<label class="block text-[11px] font-bold">Valid Until<input type="date" required bind:value={oldEndDate} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
+												<input type="number" min="0" bind:value={oldAmount} placeholder="Amount Paid ₹" class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold" />
+												<input type="text" bind:value={oldNotes} placeholder="Notes" class="th-input rounded-xl border px-3 py-2 text-xs" />
+												<div class="md:col-span-2 flex justify-end">
+													<button type="submit" class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold"><UserPlus class="h-3.5 w-3.5" />Save Ongoing Member</button>
+												</div>
+											</form>
+										{/if}
+									</div>
+								</div>
+							{:else if adminTab === 'bookings'}
 								<div class="th-card mb-4 space-y-4 rounded-3xl border p-4">
 									<div class="flex flex-wrap gap-2">
 										<input type="text" bind:value={scanCode} placeholder="Scan barcode / paste QR JSON / enter SSH-..." class="th-input min-w-[200px] flex-1 rounded-xl border px-3 py-2 font-mono text-xs" />
