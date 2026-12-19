@@ -7,7 +7,7 @@ import makeWASocket, {
 	type WASocket
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
-import { formatDisplayPhone, normalizePhone, SHIFTS } from '#lib/data/floorplan';
+import { formatDisplayPhone, normalizePhone, resolveShifts } from '#lib/data/floorplan';
 import { generatePassPng, type PassBookingData } from '#lib/server/barcode';
 import { db, getSettingsMap, logMessage } from '#lib/server/db';
 
@@ -556,10 +556,12 @@ export async function sendSmsAlert(
 }
 
 export function buildBookingCaption(booking: PassBookingData): string {
-	const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
+	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
+	const shiftInfo = resolveShifts(settings.rates_json).find((s) => s.id === booking.shift);
 	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
 	return [
-		`*STUDY HALL BOOKING — SEAT PASS CONFIRMED*`,
+		`*${hallName.toUpperCase()} — SEAT PASS CONFIRMED*`,
 		``,
 		`Pass Code: *${booking.booking_code}*`,
 		`Member: ${booking.member_name}`,
@@ -578,15 +580,16 @@ export async function dispatchBookingNotifications(booking: PassBookingData): Pr
 	waMeFallbackUrl: string;
 }> {
 	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
 	const waProvider = settings.whatsapp_provider || 'baileys';
 	const normalizedMember = normalizePhone(
 		booking.member_phone,
 		settings.default_country_code || '91'
 	);
 	const caption = buildBookingCaption(booking);
-	const smsText = `Study Hall Booking: Seat ${booking.seat_id} confirmed for ${booking.member_name} (${booking.start_date} to ${booking.end_date}). Pass ID: ${booking.booking_code}. Show barcode on WhatsApp at reception.`;
+	const smsText = `${hallName}: Seat ${booking.seat_id} confirmed for ${booking.member_name} (${booking.start_date} to ${booking.end_date}). Pass ID: ${booking.booking_code}. Show barcode on WhatsApp at reception.`;
 
-	const passPng = await generatePassPng(booking);
+	const passPng = await generatePassPng({ ...booking, hallName: booking.hallName || hallName });
 
 	let whatsappStatus: 'sent' | 'simulated' | 'failed' = 'simulated';
 	let waDetail = 'Logged in Outbox (WhatsApp not linked yet — click Link WhatsApp in Admin)';
@@ -679,12 +682,13 @@ export async function sendCheckinAlert(
 	checkedInAt: string
 ): Promise<BookingAlertResult> {
 	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
 	const normalized = normalizePhone(booking.member_phone, settings.default_country_code || '91');
-	const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
+	const shiftInfo = resolveShifts(settings.rates_json).find((s) => s.id === booking.shift);
 	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
 
 	const waText = [
-		`*CHECKED IN — STUDY HALL BOOKING*`,
+		`*CHECKED IN — ${hallName.toUpperCase()}*`,
 		``,
 		`Pass: *${booking.booking_code}*`,
 		`Member: ${booking.member_name}`,
@@ -694,7 +698,7 @@ export async function sendCheckinAlert(
 		``,
 		`Your desk is ready. Show this pass anytime at reception. Happy studying!`
 	].join('\n');
-	const smsText = `Study Hall Booking: ${booking.member_name} checked in at ${checkedInAt}, Desk ${booking.seat_id}. Pass ${booking.booking_code}.`;
+	const smsText = `${hallName}: ${booking.member_name} checked in at ${checkedInAt}, Desk ${booking.seat_id}. Pass ${booking.booking_code}.`;
 
 	let whatsappStatus: AlertStatus = 'failed';
 	let smsStatus: AlertStatus = 'failed';
@@ -730,11 +734,12 @@ export async function sendCancellationAlert(
 	reason?: string
 ): Promise<BookingAlertResult> {
 	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
 	const normalized = normalizePhone(booking.member_phone, settings.default_country_code || '91');
 	const today = new Date().toISOString().slice(0, 10);
 
 	const waText = [
-		`*BOOKING CANCELLED — STUDY HALL BOOKING*`,
+		`*BOOKING CANCELLED — ${hallName.toUpperCase()}*`,
 		``,
 		`Pass *${booking.booking_code}* for Desk *${booking.seat_id}* (${booking.zone_label || 'Main Hall'})`,
 		`Member: ${booking.member_name}`,
@@ -744,7 +749,7 @@ export async function sendCancellationAlert(
 		``,
 		`This pass is no longer valid for entry. For refunds or rebooking, contact reception or book again online.`
 	].join('\n');
-	const smsText = `Study Hall Booking: Pass ${booking.booking_code} (Desk ${booking.seat_id}, ${booking.start_date} to ${booking.end_date}) was cancelled by admin. Contact reception for refund/rebooking.`;
+	const smsText = `${hallName}: Pass ${booking.booking_code} (Desk ${booking.seat_id}, ${booking.start_date} to ${booking.end_date}) was cancelled by admin. Contact reception for refund/rebooking.`;
 
 	let whatsappStatus: AlertStatus = 'failed';
 	let smsStatus: AlertStatus = 'failed';
@@ -779,9 +784,10 @@ export async function sendSignupWelcome(
 	phone: string
 ): Promise<{ whatsappStatus: string; smsStatus: string }> {
 	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
 	const normalized = normalizePhone(phone, settings.default_country_code || '91');
 	const welcomeText = [
-		`Welcome to *Study Hall Booking*, ${name}!`,
+		`Welcome to *${hallName}*, ${name}!`,
 		``,
 		`Your member account is active. When you book a seat, you will receive your scannable *Barcode Entry Pass* right here on WhatsApp plus an SMS alert.`,
 		``,
@@ -816,7 +822,7 @@ export async function sendSignupWelcome(
 
 	const smsRes = await sendSmsAlert(
 		normalized,
-		`Welcome to Study Hall Booking, ${name}! Your account is ready. Book your seat online to get your WhatsApp barcode pass.`
+		`Welcome to ${hallName}, ${name}! Your account is ready. Book your seat online to get your WhatsApp barcode pass.`
 	);
 
 	return { whatsappStatus: waStatus, smsStatus: smsRes.status };
@@ -839,15 +845,17 @@ export async function sendPasswordOtp(
 	phone: string,
 	otp: string
 ): Promise<BookingAlertResult> {
+	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
 	const waText = [
-		`*STUDY HALL BOOKING — ADMIN PASSWORD RESET*`,
+		`*${hallName.toUpperCase()} — ADMIN PASSWORD RESET*`,
 		``,
 		`Your one-time reset code: *${otp}*`,
 		`Valid for 10 minutes. Do not share this code with anyone.`,
 		``,
 		`If you did not request a password reset, please ignore this message.`
 	].join('\n');
-	const smsText = `Study Hall Booking admin reset code: ${otp}. Valid 10 min. Do not share this code.`;
+	const smsText = `${hallName} admin reset code: ${otp}. Valid 10 min. Do not share this code.`;
 
 	let whatsappStatus: AlertStatus = 'failed';
 	let smsStatus: AlertStatus = 'failed';
@@ -872,12 +880,14 @@ export async function sendExpiryAlert(
 	booking: PassBookingData,
 	daysLeft: number
 ): Promise<BookingAlertResult> {
+	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
 	const when = daysLeft <= 0 ? 'TODAY' : daysLeft === 1 ? 'TOMORROW' : `in ${daysLeft} days`;
-	const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
+	const shiftInfo = resolveShifts(settings.rates_json).find((s) => s.id === booking.shift);
 	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
 
 	const waText = [
-		`*PASS EXPIRING ${when} — STUDY HALL BOOKING*`,
+		`*PASS EXPIRING ${when} — ${hallName.toUpperCase()}*`,
 		``,
 		`Hi ${booking.member_name}, your study desk pass expires on *${booking.end_date}*.`,
 		``,
@@ -887,7 +897,7 @@ export async function sendExpiryAlert(
 		``,
 		`Renew now to keep your desk: visit the hall reception or book online before ${booking.end_date}.`
 	].join('\n');
-	const smsText = `Study Hall Booking: Pass ${booking.booking_code} (Desk ${booking.seat_id}) expires ${booking.end_date} (${when.toLowerCase()}). Renew at reception or online to keep your desk.`;
+	const smsText = `${hallName}: Pass ${booking.booking_code} (Desk ${booking.seat_id}) expires ${booking.end_date} (${when.toLowerCase()}). Renew at reception or online to keep your desk.`;
 
 	let whatsappStatus: AlertStatus = 'failed';
 	let smsStatus: AlertStatus = 'failed';
@@ -907,4 +917,162 @@ export async function sendExpiryAlert(
 		smsStatus = 'failed';
 	}
 	return { whatsappStatus, smsStatus };
+}
+
+export async function sendTransferAlert(
+	booking: PassBookingData,
+	oldSeatId: string,
+	newSeatId: string
+): Promise<BookingAlertResult> {
+	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
+	const normalized = normalizePhone(booking.member_phone, settings.default_country_code || '91');
+	const shiftInfo = resolveShifts(settings.rates_json).find((s) => s.id === booking.shift);
+	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
+
+	const waText = [
+		`*SEAT TRANSFERRED — ${hallName.toUpperCase()}*`,
+		``,
+		`Pass: *${booking.booking_code}*`,
+		`Member: ${booking.member_name}`,
+		`Desk changed: *${oldSeatId}* → *${newSeatId}* (${booking.zone_label || 'Main Hall'})`,
+		`Shift: ${shiftLabel}`,
+		`Validity: ${booking.start_date} to ${booking.end_date}`,
+		``,
+		`Your updated barcode pass is attached. Please use the new desk from your next visit.`
+	].join('\n');
+	const smsText = `${hallName}: Pass ${booking.booking_code} moved from Desk ${oldSeatId} to ${newSeatId} (${booking.start_date} to ${booking.end_date}). Updated pass sent on WhatsApp.`;
+
+	let whatsappStatus: AlertStatus = 'failed';
+	let smsStatus: AlertStatus = 'failed';
+	try {
+		const provider = settings.whatsapp_provider || 'baileys';
+		if (provider === 'baileys' && waState === 'connected') {
+			const passPng = await generatePassPng({ ...booking, hallName: booking.hallName || hallName });
+			const res = await sendBaileysMessage(normalized, waText, passPng);
+			whatsappStatus = res.ok ? 'sent' : 'failed';
+			logMessage({
+				bookingCode: booking.booking_code,
+				channel: 'whatsapp',
+				recipient: normalized,
+				provider,
+				status: whatsappStatus,
+				summary: `Transfer alert · ${oldSeatId} → ${newSeatId} · ${booking.member_name} (updated pass attached)`,
+				detail: res.detail
+			});
+		} else {
+			const wa = await sendWhatsAppText(normalized, waText, {
+				bookingCode: booking.booking_code,
+				summary: `Transfer alert · ${oldSeatId} → ${newSeatId} · ${booking.member_name}`
+			});
+			whatsappStatus = wa.status;
+		}
+	} catch {
+		whatsappStatus = 'failed';
+	}
+	try {
+		const sms = await sendSmsAlert(normalized, smsText, booking.booking_code);
+		smsStatus = sms.status;
+	} catch {
+		smsStatus = 'failed';
+	}
+
+	await sendAdminAlertCopy(
+		`[Admin] ${booking.member_name} transferred · Desk ${oldSeatId} → ${newSeatId} · Pass ${booking.booking_code}`,
+		booking,
+		normalized,
+		`Admin transfer alert · ${newSeatId} · ${booking.booking_code}`
+	);
+
+	return { whatsappStatus, smsStatus };
+}
+
+export async function sendWaitlistAlert(entry: {
+	member_name: string;
+	member_phone: string;
+	seat_id: string;
+	zone_label: string;
+	shift: string;
+	start_date: string;
+}): Promise<BookingAlertResult> {
+	const settings = getSettingsMap();
+	const hallName = settings.hall_name || 'Study Hall Booking';
+	const normalized = normalizePhone(entry.member_phone, settings.default_country_code || '91');
+	const shiftInfo = resolveShifts(settings.rates_json).find((s) => s.id === entry.shift);
+	const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : entry.shift;
+
+	const waText = [
+		`*SEAT AVAILABLE — ${hallName.toUpperCase()}*`,
+		``,
+		`Hi ${entry.member_name}, good news from the waitlist!`,
+		`Desk *${entry.seat_id}* (${entry.zone_label || 'Main Hall'}) is now open for ${shiftLabel} from *${entry.start_date}*.`,
+		``,
+		`Book online or visit reception to confirm. Seats are allotted first-come, first-served.`
+	].join('\n');
+	const smsText = `${hallName}: Desk ${entry.seat_id} (${entry.shift}) is available from ${entry.start_date}. Book online or at reception now to claim your waitlist seat.`;
+
+	let whatsappStatus: AlertStatus = 'failed';
+	let smsStatus: AlertStatus = 'failed';
+	try {
+		const wa = await sendWhatsAppText(normalized, waText, {
+			summary: `Waitlist alert · Desk ${entry.seat_id} · ${entry.member_name}`
+		});
+		whatsappStatus = wa.status;
+	} catch {
+		whatsappStatus = 'failed';
+	}
+	try {
+		const sms = await sendSmsAlert(normalized, smsText);
+		smsStatus = sms.status;
+	} catch {
+		smsStatus = 'failed';
+	}
+	return { whatsappStatus, smsStatus };
+}
+
+export async function sendBroadcastMessage(
+	recipients: Array<{ phone: string; name: string }>,
+	text: string,
+	channels: 'whatsapp' | 'sms' | 'both'
+): Promise<{ total: number; whatsappSent: number; smsSent: number; failed: number }> {
+	let whatsappSent = 0;
+	let smsSent = 0;
+	let failed = 0;
+
+	for (const recipient of recipients) {
+		const personalized = text.replaceAll('{name}', recipient.name);
+		let recipientFailed = false;
+
+		if (channels === 'whatsapp' || channels === 'both') {
+			try {
+				const wa = await sendWhatsAppAlert(recipient.phone, personalized, {
+					summary: `Broadcast · ${recipient.name}`
+				});
+				if (wa.status === 'failed') {
+					recipientFailed = true;
+				} else {
+					whatsappSent++;
+				}
+			} catch {
+				recipientFailed = true;
+			}
+		}
+
+		if (channels === 'sms' || channels === 'both') {
+			try {
+				const sms = await sendSmsAlert(recipient.phone, personalized);
+				if (sms.status === 'failed') {
+					recipientFailed = true;
+				} else {
+					smsSent++;
+				}
+			} catch {
+				recipientFailed = true;
+			}
+		}
+
+		if (recipientFailed) failed++;
+	}
+
+	return { total: recipients.length, whatsappSent, smsSent, failed };
 }

@@ -19,6 +19,9 @@
 		end_date: string;
 		amount_inr: number;
 		status: string;
+		payment_status: string;
+		payment_mode: string;
+		receipt_no: string | null;
 		checked_in_at: string | null;
 		whatsapp_status: string;
 		sms_status: string;
@@ -30,6 +33,7 @@
 	let loading = $state(false);
 	let q = $state('');
 	let status = $state('all');
+	let paymentStatus = $state('all');
 
 	async function loadLogbook() {
 		loading = true;
@@ -37,6 +41,7 @@
 			const params = new URLSearchParams();
 			if (q.trim()) params.set('q', q.trim());
 			if (status !== 'all') params.set('status', status);
+			if (paymentStatus !== 'all') params.set('paymentStatus', paymentStatus);
 			const res = await fetch(`/api/admin/logbook?${params.toString()}`);
 			if (res.ok) {
 				const payload = await res.json();
@@ -53,6 +58,7 @@
 		const params = new URLSearchParams({ format: 'csv' });
 		if (q.trim()) params.set('q', q.trim());
 		if (status !== 'all') params.set('status', status);
+		if (paymentStatus !== 'all') params.set('paymentStatus', paymentStatus);
 		return `/api/admin/logbook?${params.toString()}`;
 	});
 </script>
@@ -90,6 +96,16 @@
 				<option value="checked_in">Checked In</option>
 				<option value="cancelled">Cancelled</option>
 			</select>
+			<select
+				bind:value={paymentStatus}
+				onchange={() => loadLogbook()}
+				class="th-input rounded-xl border px-3 py-2 text-xs font-semibold"
+			>
+				<option value="all">All Payments</option>
+				<option value="paid">Paid</option>
+				<option value="pending">Pending</option>
+				<option value="partial">Partial</option>
+			</select>
 			<button
 				type="button"
 				onclick={loadLogbook}
@@ -115,6 +131,7 @@
 					<th class="px-4 py-3">Member &amp; Notes</th>
 					<th class="px-4 py-3">Desk / Zone</th>
 					<th class="px-4 py-3">Shift &amp; Validity</th>
+					<th class="px-4 py-3">Payment</th>
 					<th class="px-4 py-3">Check-In Time</th>
 					<th class="px-4 py-3">Expiry Alert</th>
 					<th class="px-4 py-3">Status</th>
@@ -146,6 +163,23 @@
 								{e.start_date} → {e.end_date}
 							</div>
 						</td>
+						<td class="px-4 py-3">
+							<span
+								class="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase {e.payment_status === 'paid'
+									? 'bg-emerald-500/15 text-emerald-700'
+									: e.payment_status === 'partial'
+										? 'bg-amber-500/15 text-amber-700'
+										: 'bg-rose-500/15 text-rose-700'}"
+							>
+								{e.payment_status || 'pending'}
+							</span>
+							<div class="mt-0.5 text-[10px] font-bold uppercase" style="color: var(--th-muted);">
+								{(e.payment_mode || '—').toUpperCase()}
+							</div>
+							{#if e.receipt_no}
+								<div class="font-mono text-[10px]" style="color: var(--th-muted);">#{e.receipt_no}</div>
+							{/if}
+						</td>
 						<td class="px-4 py-3 font-mono text-[11px]">
 							{e.checked_in_at ?? '—'}
 						</td>
@@ -166,7 +200,7 @@
 					</tr>
 				{:else}
 					<tr>
-						<td colspan="7" class="px-4 py-8 text-center text-xs" style="color: var(--th-muted);">
+						<td colspan="8" class="px-4 py-8 text-center text-xs" style="color: var(--th-muted);">
 							No logbook entries found.
 						</td>
 					</tr>

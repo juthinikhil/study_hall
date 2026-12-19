@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import LocalAiGuide from '#lib/components/LocalAiGuide.svelte';
 	import { formatDisplayPhone } from '#lib/data/floorplan';
@@ -90,6 +91,50 @@
 			loading = false;
 		}
 	}
+
+	// ===== Reactive Bookings & Renewals =====
+	let myBookings = $state<any[]>(untrack(() => data.myBookings));
+	let renewingCode = $state('');
+	let renewFeedback = $state<{ code: string; ok: boolean; msg: string } | null>(null);
+
+	const RENEW_OPTIONS = [
+		{ plan: 'daily', label: '+1d' },
+		{ plan: 'weekly', label: '+7d' },
+		{ plan: 'monthly', label: '+30d' }
+	] as const;
+
+	async function renewBooking(bookingCode: string, planType: 'daily' | 'weekly' | 'monthly') {
+		renewingCode = bookingCode;
+		renewFeedback = null;
+		try {
+			const res = await fetch('/api/bookings', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'renew', bookingCode, planType })
+			});
+			const payload = await res.json();
+			if (!res.ok) {
+				renewFeedback = {
+					code: bookingCode,
+					ok: false,
+					msg: payload.error || 'Renewal failed. Please retry.'
+				};
+				return;
+			}
+			myBookings = myBookings.map((b) =>
+				b.booking_code === bookingCode ? payload.booking : b
+			);
+			renewFeedback = {
+				code: bookingCode,
+				ok: true,
+				msg: `Renewed until ${payload.booking.end_date} · total ₹${payload.booking.amount_inr}`
+			};
+		} catch {
+			renewFeedback = { code: bookingCode, ok: false, msg: 'Network error. Please retry.' };
+		} finally {
+			renewingCode = '';
+		}
+	}
 </script>
 
 <div class="mx-auto max-w-[1240px] px-4 py-8 sm:px-6 lg:px-8" in:fly={{ y: 8, duration: 220 }}>
@@ -116,7 +161,7 @@
 		<h2 class="mb-4 font-serif text-xl font-bold">
 			My Seat Bookings &amp; Barcode Passes
 		</h2>
-		{#if data.myBookings.length === 0}
+		{#if myBookings.length === 0}
 			<div class="th-card rounded-3xl border border-dashed p-10 text-center">
 				<QrCode class="mx-auto h-10 w-10" style="color: var(--th-accent);" />
 				<div class="mt-3 font-serif text-lg font-bold">No seat passes yet</div>
@@ -132,7 +177,7 @@
 			</div>
 		{:else}
 			<div class="grid gap-5 md:grid-cols-2">
-				{#each data.myBookings as b}
+				{#each myBookings as b (b.booking_code)}
 					<div class="th-card th-card-hover rounded-3xl border p-5 shadow-2xs">
 						<div class="flex items-start justify-between">
 							<div>
@@ -142,21 +187,59 @@
 									{b.shift.toUpperCase()} · {b.plan_type.toUpperCase()} · ₹{b.amount_inr}
 								</p>
 							</div>
-							<span
-								class="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase {b.status ===
-								'cancelled'
-									? 'bg-rose-500/15 text-rose-700'
-									: 'bg-emerald-500/15 text-emerald-700'}"
-							>
-								{b.status.replace('_', ' ')}
-							</span>
+							<div class="flex flex-col items-end gap-1">
+								<span
+									class="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase {b.status ===
+									'cancelled'
+										? 'bg-rose-500/15 text-rose-700'
+										: 'bg-emerald-500/15 text-emerald-700'}"
+								>
+									{b.status.replace('_', ' ')}
+								</span>
+								<span
+									class="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase {(b.payment_status ||
+										'paid') === 'paid'
+										? 'bg-emerald-500/15 text-emerald-700'
+										: (b.payment_status || 'paid') === 'partial'
+											? 'bg-sky-500/15 text-sky-700'
+											: 'bg-amber-500/15 text-amber-700'}"
+								>
+									{b.payment_status || 'paid'}{b.payment_mode ? ` · ${b.payment_mode}` : ''}
+								</span>
+							</div>
 						</div>
 						<div class="mt-3 font-mono text-xs">
 							Valid: {b.start_date} → {b.end_date}
 						</div>
+						{#if b.status !== 'cancelled'}
+							<div class="mt-3 flex flex-wrap items-center gap-1.5">
+								<span class="text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">
+									Renew
+								</span>
+								{#each RENEW_OPTIONS as opt}
+									<button
+										type="button"
+										disabled={renewingCode === b.booking_code}
+										onclick={() => renewBooking(b.booking_code, opt.plan)}
+										class="th-muted-box rounded-lg border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-80 disabled:opacity-50"
+									>
+										{opt.label}
+									</button>
+								{/each}
+							</div>
+							{#if renewFeedback && renewFeedback.code === b.booking_code}
+								<div
+									class="mt-2 rounded-xl border px-3 py-2 text-[11px] font-semibold {renewFeedback.ok
+										? 'border-emerald-300/60 bg-emerald-500/10 text-emerald-700'
+										: 'border-rose-300/60 bg-rose-500/10 text-rose-700'}"
+								>
+									{renewFeedback.msg}
+								</div>
+							{/if}
+						{/if}
 						<div class="th-muted-box mt-4 overflow-hidden rounded-2xl border p-1">
 							<img
-								src={`/api/pass/${b.booking_code}`}
+								src={`/api/pass/${b.booking_code}?v=${b.end_date}`}
 								alt={`Pass ${b.booking_code}`}
 								loading="lazy"
 								class="h-auto w-full rounded-xl"

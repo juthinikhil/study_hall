@@ -36,7 +36,7 @@
 			});
 			const data = await res.json();
 			answer = data.answer || 'No response received.';
-			modelName = data.model || 'qwen3:4b';
+			modelName = data.model || 'qwen3.5:4b';
 		} catch {
 			answer = 'Local assistant unavailable right now. Follow the numbered steps on this page.';
 		} finally {
@@ -57,7 +57,7 @@
 			<div>
 				<div class="text-xs font-bold">Instant Setup &amp; Hall Guide</div>
 				<div class="text-[10px] font-medium" style="color: var(--th-muted);">
-					Powered by local Ubuntu AI (qwen3:4b · zero cloud tokens)
+					Powered by local Ubuntu AI (qwen3.5:4b · zero cloud tokens)
 				</div>
 			</div>
 		</div>

@@ -1,18 +1,31 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { SEATS, SHIFTS, resolveShifts, type ShiftId } from '#lib/data/floorplan';
+import {
+	SEATS,
+	SHIFTS,
+	addDaysIso,
+	calculatePrice,
+	resolveShifts,
+	shiftsOverlap,
+	type PlanType,
+	type ShiftId
+} from '#lib/data/floorplan';
 import { THEME_PROFILES, isThemeId } from '#lib/data/themes';
 import { getUserFromCookies } from '#lib/server/auth';
-import { db, getSettingsMap, hasAdminAccount, setSetting } from '#lib/server/db';
+import { listBackups } from '#lib/server/backup';
+import { db, getSettingsMap, hasAdminAccount, logAudit, setSetting } from '#lib/server/db';
 import { getExpiringBookings, getExpiryDaysAhead, runExpirySweep } from '#lib/server/expiry';
 import {
 	connectWhatsApp,
 	disconnectWhatsApp,
 	dispatchBookingNotifications,
 	getWhatsAppStatus,
+	sendBroadcastMessage,
 	sendCancellationAlert,
 	sendCheckinAlert,
-	sendSmsAlert
+	sendSmsAlert,
+	sendTransferAlert,
+	sendWaitlistAlert
 } from '#lib/server/messaging';
 import { validatePhone } from '#lib/validation';
 
@@ -35,6 +48,20 @@ type BookingRow = {
 	amount_inr: number;
 	status: string;
 	checked_in_at: string | null;
+	payment_status: string;
+	payment_mode: string;
+	receipt_no: string | null;
+};
+
+type WaitlistRow = {
+	id: number;
+	member_name: string;
+	member_phone: string;
+	zone: string;
+	seat_id: string;
+	shift: ShiftId;
+	start_date: string;
+	status: string;
 };
 
 export const GET: RequestHandler = async ({ cookies }) => {
@@ -67,6 +94,20 @@ export const GET: RequestHandler = async ({ cookies }) => {
 		.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'member'")
 		.get() as { cnt: number };
 
+	const pendingDuesRow = db
+		.prepare(
+			"SELECT COALESCE(SUM(amount_inr), 0) AS total, COUNT(*) AS cnt FROM bookings WHERE status != 'cancelled' AND payment_status IN ('pending', 'partial')"
+		)
+		.get() as { total: number; cnt: number };
+
+	const waitlistRow = db
+		.prepare("SELECT COUNT(*) AS cnt FROM waitlist WHERE status = 'waiting'")
+		.get() as { cnt: number };
+
+	const auditLogs = db
+		.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 50')
+		.all();
+
 	const expiringBookings = getExpiringBookings(getExpiryDaysAhead());
 
 	return json({
@@ -81,11 +122,16 @@ export const GET: RequestHandler = async ({ cookies }) => {
 			availableToday: SEATS.length - activeToday.cnt,
 			totalRevenueInr: revenueRow.total,
 			expiringSoonCount: expiringBookings.length,
-			totalMembersCount: membersRow.cnt
+			totalMembersCount: membersRow.cnt,
+			pendingDuesInr: pendingDuesRow.total,
+			pendingDuesCount: pendingDuesRow.cnt,
+			waitlistCount: waitlistRow.cnt
 		},
 		shifts: resolveShifts(settings.rates_json),
 		themeProfiles: THEME_PROFILES,
-		expiringBookings
+		expiringBookings,
+		backups: listBackups(),
+		auditLogs
 	});
 };
 
@@ -133,6 +179,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			'expiry_alert_days'
 		];
 		const incoming = (body.settings || {}) as Record<string, unknown>;
+		const changedKeys: string[] = [];
 		for (const key of allowedKeys) {
 			if (key in incoming) {
 				let val = String(incoming[key] ?? '').trim();
@@ -198,14 +245,28 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 					}
 				}
 				setSetting(key, val);
+				changedKeys.push(key);
 			}
 		}
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'save_settings',
+			targetType: 'settings',
+			detail: changedKeys.join(', ')
+		});
 		const updated = getSettingsMap();
 		return json({ ok: true, settings: updated, shifts: resolveShifts(updated.rates_json) });
 	}
 
 	if (action === 'send_expiry_alerts') {
 		const result = await runExpirySweep(true);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'send_expiry_alerts',
+			detail: `sent=${result.sentCount} skipped=${result.skippedCount}`
+		});
 		return json({ ok: true, sentCount: result.sentCount, skippedCount: result.skippedCount });
 	}
 
@@ -233,6 +294,12 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
 	if (action === 'wa_disconnect') {
 		const waStatus = await disconnectWhatsApp(true);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'wa_disconnect',
+			targetType: 'whatsapp'
+		});
 		return json({ waStatus });
 	}
 
@@ -286,6 +353,14 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		db.prepare(
 			"UPDATE bookings SET status = 'checked_in', checked_in_at = datetime('now') WHERE booking_code = ?"
 		).run(code);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'checkin',
+			targetType: 'booking',
+			targetId: code,
+			detail: `Seat ${row.seat_id} · ${row.member_name}`
+		});
 		const updated = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
 			| BookingRow
 			| undefined;
@@ -307,11 +382,46 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		}
 		db.prepare("UPDATE bookings SET status = 'cancelled' WHERE booking_code = ?").run(code);
 		const reason = String(body.reason || '').trim();
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'cancel_booking',
+			targetType: 'booking',
+			targetId: code,
+			detail: reason ? `Seat ${row.seat_id} · ${reason}` : `Seat ${row.seat_id}`
+		});
 		const notifications = await sendCancellationAlert(
 			{ ...row, zone_label: SEATS.find((s) => s.id === row.seat_id)?.zoneLabel },
 			admin.name,
 			reason || undefined
 		);
+		try {
+			const freedSeat = SEATS.find((s) => s.id === row.seat_id);
+			const waiting = db
+				.prepare(
+					`SELECT * FROM waitlist
+         WHERE status = 'waiting' AND start_date <= ?
+           AND (seat_id = ? OR (seat_id = '' AND (zone = 'all' OR zone = ?)))
+         ORDER BY id ASC`
+				)
+				.all(row.end_date, row.seat_id, freedSeat?.zone ?? '') as WaitlistRow[];
+			const match = waiting.find((w) => shiftsOverlap(row.shift, w.shift));
+			if (match) {
+				await sendWaitlistAlert({
+					member_name: match.member_name,
+					member_phone: match.member_phone,
+					seat_id: row.seat_id,
+					zone_label: freedSeat?.zoneLabel ?? 'Main Study Hall',
+					shift: match.shift,
+					start_date: match.start_date
+				});
+				db.prepare(
+					"UPDATE waitlist SET status = 'notified', notified_at = datetime('now') WHERE id = ?"
+				).run(match.id);
+			}
+		} catch (err) {
+			console.error('[admin] waitlist alert after cancellation failed:', err);
+		}
 		return json({ ok: true, notifications });
 	}
 
@@ -345,8 +455,254 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	}
 
 	if (action === 'clear_demo') {
-		db.prepare("DELETE FROM bookings WHERE notes = 'Sample active seat'").run();
+		const info = db.prepare("DELETE FROM bookings WHERE notes = 'Sample active seat'").run();
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'clear_demo',
+			targetType: 'booking',
+			detail: `${info.changes} demo bookings removed`
+		});
 		return json({ ok: true });
+	}
+
+	if (action === 'transfer_seat') {
+		const code = String(body.bookingCode || '').trim().toUpperCase();
+		const newSeatId = String(body.newSeatId || '').trim().toUpperCase();
+		const row = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		if (!row) return json({ error: `Pass ${code} not found` }, { status: 404 });
+		if (row.status === 'cancelled') {
+			return json({ error: `Pass ${code} is cancelled and cannot be transferred` }, { status: 400 });
+		}
+		const newSeat = SEATS.find((s) => s.id === newSeatId);
+		if (!newSeat) return json({ error: 'Select a valid study desk.' }, { status: 400 });
+		if (newSeatId === row.seat_id) {
+			return json({ error: `Pass ${code} is already on desk ${newSeatId}` }, { status: 400 });
+		}
+
+		try {
+			db.exec('BEGIN IMMEDIATE');
+			const overlapping = db
+				.prepare(
+					`SELECT shift FROM bookings
+         WHERE seat_id = ? AND status != 'cancelled' AND start_date <= ? AND end_date >= ?`
+				)
+				.all(newSeatId, row.end_date, row.start_date) as Array<{ shift: ShiftId }>;
+			if (overlapping.some((b) => shiftsOverlap(row.shift, b.shift))) {
+				db.exec('ROLLBACK');
+				return json(
+					{
+						error: `Desk ${newSeatId} already has an overlapping booking between ${row.start_date} and ${row.end_date}.`
+					},
+					{ status: 409 }
+				);
+			}
+			db.prepare('UPDATE bookings SET seat_id = ? WHERE booking_code = ?').run(newSeatId, code);
+			db.exec('COMMIT');
+		} catch (err) {
+			try {
+				db.exec('ROLLBACK');
+			} catch {
+				// ignore
+			}
+			console.error('[admin] transfer_seat error:', err);
+			return json({ error: 'Could not transfer seat.' }, { status: 500 });
+		}
+
+		const updated = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		const notifications = await sendTransferAlert(
+			{ ...row, seat_id: newSeatId, zone_label: newSeat.zoneLabel },
+			row.seat_id,
+			newSeatId
+		);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'transfer_seat',
+			targetType: 'booking',
+			targetId: code,
+			detail: `${row.seat_id} → ${newSeatId}`
+		});
+		return json({ ok: true, booking: updated, notifications });
+	}
+
+	if (action === 'update_payment') {
+		const code = String(body.bookingCode || '').trim().toUpperCase();
+		const row = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		if (!row) return json({ error: `Pass ${code} not found` }, { status: 404 });
+
+		const paymentStatus = String(body.paymentStatus || '');
+		if (!['paid', 'pending', 'partial'].includes(paymentStatus)) {
+			return json({ error: 'Invalid payment status.' }, { status: 400 });
+		}
+		const paymentMode = String(body.paymentMode || '');
+		if (!['cash', 'upi', 'online', 'other'].includes(paymentMode)) {
+			return json({ error: 'Invalid payment mode.' }, { status: 400 });
+		}
+		const receiptNo = String(body.receiptNo || '').trim();
+		if (receiptNo.length > 60) {
+			return json({ error: 'Receipt No must be 60 characters or fewer.' }, { status: 400 });
+		}
+
+		db.prepare(
+			'UPDATE bookings SET payment_status = ?, payment_mode = ?, receipt_no = ? WHERE booking_code = ?'
+		).run(paymentStatus, paymentMode, receiptNo, code);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'update_payment',
+			targetType: 'booking',
+			targetId: code,
+			detail: `${paymentStatus} · ${paymentMode}${receiptNo ? ` · ${receiptNo}` : ''}`
+		});
+		const updated = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		return json({ ok: true, booking: updated });
+	}
+
+	if (action === 'renew_booking') {
+		const code = String(body.bookingCode || '').trim().toUpperCase();
+		const row = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		if (!row) return json({ error: `Pass ${code} not found` }, { status: 404 });
+		if (row.status === 'cancelled') {
+			return json({ error: `Pass ${code} is cancelled and cannot be renewed` }, { status: 400 });
+		}
+
+		const planType = String(body.planType || '') as PlanType;
+		if (!['daily', 'weekly', 'monthly'].includes(planType)) {
+			return json({ error: 'Invalid plan type.' }, { status: 400 });
+		}
+		const paymentStatus = String(body.paymentStatus || 'paid');
+		if (!['paid', 'pending', 'partial'].includes(paymentStatus)) {
+			return json({ error: 'Invalid payment status.' }, { status: 400 });
+		}
+		const paymentMode = String(body.paymentMode || 'cash');
+		if (!['cash', 'upi', 'online', 'other'].includes(paymentMode)) {
+			return json({ error: 'Invalid payment mode.' }, { status: 400 });
+		}
+		const receiptNo = String(body.receiptNo || '').trim();
+		if (receiptNo.length > 60) {
+			return json({ error: 'Receipt No must be 60 characters or fewer.' }, { status: 400 });
+		}
+
+		const days = planType === 'daily' ? 1 : planType === 'weekly' ? 7 : 30;
+		const newStartDate = addDaysIso(row.end_date, 2);
+		const newEndDate = addDaysIso(newStartDate, days);
+		const addedPrice = calculatePrice(row.shift, planType, resolveShifts(settings.rates_json));
+
+		try {
+			db.exec('BEGIN IMMEDIATE');
+			const overlapping = db
+				.prepare(
+					`SELECT shift FROM bookings
+         WHERE seat_id = ? AND id != ? AND status != 'cancelled' AND start_date <= ? AND end_date >= ?`
+				)
+				.all(row.seat_id, row.id, newEndDate, newStartDate) as Array<{ shift: ShiftId }>;
+			if (overlapping.some((b) => shiftsOverlap(row.shift, b.shift))) {
+				db.exec('ROLLBACK');
+				return json(
+					{
+						error: `Desk ${row.seat_id} already has an overlapping booking between ${newStartDate} and ${newEndDate}.`
+					},
+					{ status: 409 }
+				);
+			}
+			db.prepare(
+				`UPDATE bookings
+         SET end_date = ?, plan_type = ?, amount_inr = amount_inr + ?,
+             payment_status = ?, payment_mode = ?, receipt_no = ?, expiry_alert_sent_at = NULL
+         WHERE id = ?`
+			).run(newEndDate, planType, addedPrice, paymentStatus, paymentMode, receiptNo, row.id);
+			db.exec('COMMIT');
+		} catch (err) {
+			try {
+				db.exec('ROLLBACK');
+			} catch {
+				// ignore
+			}
+			console.error('[admin] renew_booking error:', err);
+			return json({ error: 'Could not renew booking.' }, { status: 500 });
+		}
+
+		const notifications = await dispatchBookingNotifications({
+			...row,
+			zone_label: SEATS.find((s) => s.id === row.seat_id)?.zoneLabel,
+			plan_type: planType,
+			end_date: newEndDate,
+			amount_inr: row.amount_inr + addedPrice
+		});
+		db.prepare('UPDATE bookings SET whatsapp_status = ?, sms_status = ? WHERE booking_code = ?').run(
+			notifications.whatsappStatus,
+			notifications.smsStatus,
+			code
+		);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'renew_booking',
+			targetType: 'booking',
+			targetId: code,
+			detail: `${planType} · +₹${addedPrice} · until ${newEndDate}`
+		});
+		const updated = db.prepare('SELECT * FROM bookings WHERE booking_code = ?').get(code) as
+			| BookingRow
+			| undefined;
+		return json({ ok: true, booking: updated, notifications });
+	}
+
+	if (action === 'broadcast') {
+		const message = String(body.message || '').trim();
+		if (message.length < 5 || message.length > 600) {
+			return json({ error: 'Message must be between 5 and 600 characters.' }, { status: 400 });
+		}
+		const channel = String(body.channel || '');
+		if (!['whatsapp', 'sms', 'both'].includes(channel)) {
+			return json({ error: 'Invalid broadcast channel.' }, { status: 400 });
+		}
+		const shift = String(body.shift || 'all');
+		if (!['all', 'morning', 'evening', 'fullday', '24x7'].includes(shift)) {
+			return json({ error: 'Invalid shift filter.' }, { status: 400 });
+		}
+
+		const today = new Date().toISOString().slice(0, 10);
+		let recipientQuery = `SELECT DISTINCT member_phone, member_name FROM bookings
+       WHERE status IN ('confirmed', 'checked_in') AND end_date >= ?`;
+		const recipientParams: string[] = [today];
+		if (shift !== 'all') {
+			recipientQuery += ' AND shift = ?';
+			recipientParams.push(shift);
+		}
+		const recipientRows = db.prepare(recipientQuery).all(...recipientParams) as Array<{
+			member_phone: string;
+			member_name: string;
+		}>;
+		const recipients = recipientRows
+			.slice(0, 200)
+			.map((r) => ({ phone: r.member_phone, name: r.member_name }));
+
+		const result = await sendBroadcastMessage(
+			recipients,
+			message,
+			channel as 'whatsapp' | 'sms' | 'both'
+		);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'broadcast',
+			targetType: 'broadcast',
+			targetId: channel,
+			detail: `${recipients.length} recipients · shift ${shift}`
+		});
+		return json({ ok: true, result });
 	}
 
 	return json({ error: 'Unknown admin action' }, { status: 400 });

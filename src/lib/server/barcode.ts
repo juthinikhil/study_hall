@@ -3,7 +3,8 @@ import path from 'node:path';
 import bwipjs from 'bwip-js/node';
 import QRCode from 'qrcode';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
-import { SHIFTS, formatDisplayPhone, type ShiftId } from '#lib/data/floorplan';
+import { formatDisplayPhone, resolveShifts, type ShiftId } from '#lib/data/floorplan';
+import { getSettingsMap } from '#lib/server/db';
 
 export interface PassBookingData {
 	booking_code: string;
@@ -17,6 +18,7 @@ export interface PassBookingData {
 	end_date: string;
 	amount_inr: number;
 	status: string;
+	hallName?: string;
 }
 
 let wasmReady: Promise<void> | null = null;
@@ -104,11 +106,14 @@ export async function generatePassPng(booking: PassBookingData): Promise<Buffer>
 	try {
 		await ensureWasm();
 
+		const settings = getSettingsMap();
+		const hallName = (booking.hallName || settings.hall_name || 'STUDY HALL BOOKING').toUpperCase();
+
 		const barcodePng = await generateBarcodePngBuffer(booking.booking_code);
 		const barcodeDataUri = `data:image/png;base64,${barcodePng.toString('base64')}`;
 
 		const qrPayload = JSON.stringify({
-			hall: 'Study Hall Booking',
+			hall: hallName,
 			code: booking.booking_code,
 			seat: booking.seat_id,
 			phone: booking.member_phone,
@@ -120,7 +125,7 @@ export async function generatePassPng(booking: PassBookingData): Promise<Buffer>
 			color: { dark: '#142622', light: '#FAF8F5' }
 		});
 
-		const shiftInfo = SHIFTS.find((s) => s.id === booking.shift);
+		const shiftInfo = resolveShifts(settings.rates_json).find((s) => s.id === booking.shift);
 		const shiftLabel = shiftInfo ? `${shiftInfo.label} (${shiftInfo.timing})` : booking.shift;
 		const phoneDisplay = formatDisplayPhone(booking.member_phone);
 
@@ -136,7 +141,7 @@ export async function generatePassPng(booking: PassBookingData): Promise<Buffer>
   <rect x="16" y="16" width="968" height="118" rx="22" fill="url(#hdr)"/>
   <rect x="16" y="106" width="968" height="28" fill="url(#hdr)"/>
 
-  <text x="52" y="64" font-size="30" font-weight="700" fill="#FAF8F5" font-family="DejaVu Sans, Segoe UI, sans-serif">STUDY HALL BOOKING</text>
+  <text x="52" y="64" font-size="30" font-weight="700" fill="#FAF8F5" font-family="DejaVu Sans, Segoe UI, sans-serif">${escapeXml(hallName)}</text>
   <text x="52" y="96" font-size="16" fill="#D5CBB8" font-family="DejaVu Sans, Segoe UI, sans-serif">Digital Entry &amp; Seat Pass · 33'-9" × 50'-6" · PAX-135</text>
 
   <rect x="740" y="42" width="212" height="56" rx="14" fill="#C86D3B"/>

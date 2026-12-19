@@ -3,8 +3,6 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import { page } from '$app/state';
 	import { fly, slide } from 'svelte/transition';
-	import TinyWalkers from '#lib/components/TinyWalkers.svelte';
-	import TinyPuppy from '#lib/components/TinyPuppy.svelte';
 	import {
 		BookOpen,
 		LayoutGrid,
@@ -88,25 +86,14 @@
 
 			<!-- Desktop Nav -->
 			<nav class="hidden items-center gap-1.5 md:flex">
-				<a
-					href="/"
-					class="rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname === '/'
-						? 'th-muted-box border'
-						: 'opacity-80 hover:opacity-100'}"
-				>
-					Home
-				</a>
-				{#if data.hasAdmin}
+				{#if !data.hasAdmin}
 					<a
-						href="/book"
-						class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
-						'/book'
-							? 'th-muted-box border font-bold'
-							: 'opacity-85 hover:opacity-100'}"
+						href="/"
+						class="th-muted-box rounded-xl border px-3.5 py-2 text-sm font-bold"
 					>
-						<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
-						<span>Book a Seat</span>
+						Initial Setup
 					</a>
+				{:else}
 					<a
 						href="/"
 						class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
@@ -119,11 +106,26 @@
 						{#if data.user && data.user.role !== 'admin'}
 							<Ticket class="h-4 w-4" style="color: var(--th-accent);" />
 							<span>My Passes ({data.user.name.split(' ')[0]})</span>
+						{:else if data.user?.role === 'admin'}
+							<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>Home</span>
 						{:else}
 							<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
 							<span>Sign Up / Login</span>
 						{/if}
 					</a>
+					{#if data.user}
+						<a
+							href="/book"
+							class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {pathname ===
+							'/book'
+								? 'th-muted-box border font-bold'
+								: 'opacity-85 hover:opacity-100'}"
+						>
+							<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>Book a Seat</span>
+						</a>
+					{/if}
 				{/if}
 				{#if data.user?.role === 'admin'}
 					<a
@@ -172,32 +174,29 @@
 						onclick={() => (mobileMenuOpen = false)}
 						class="rounded-xl px-3 py-2.5 text-sm font-semibold hover:opacity-80"
 					>
-						Home
+						{!data.hasAdmin
+							? 'Initial Setup'
+							: data.user && data.user.role !== 'admin'
+								? `My Passes (${data.user.name})`
+								: 'Sign Up / Login'}
 					</a>
-					<a
-						href="/book"
-						onclick={() => (mobileMenuOpen = false)}
-						class="th-muted-box rounded-xl border px-3 py-2.5 text-sm font-bold"
-						style="color: var(--th-accent);"
-					>
-						Book a Seat (135-Desk Hall Map)
-					</a>
-					<a
-						href="/user"
-						onclick={() => (mobileMenuOpen = false)}
-						class="rounded-xl px-3 py-2.5 text-sm font-semibold hover:opacity-80"
-					>
-						{data.user && data.user.role !== 'admin'
-							? `My Passes (${data.user.name})`
-							: 'User Portal (Sign Up / Login)'}
-					</a>
-					{#if !data.hasAdmin || data.user?.role === 'admin'}
+					{#if data.hasAdmin && data.user}
+						<a
+							href="/book"
+							onclick={() => (mobileMenuOpen = false)}
+							class="th-muted-box rounded-xl border px-3 py-2.5 text-sm font-bold"
+							style="color: var(--th-accent);"
+						>
+							Book a Seat (135-Desk Hall Map)
+						</a>
+					{/if}
+					{#if data.user?.role === 'admin'}
 						<a
 							href="/admin"
 							onclick={() => (mobileMenuOpen = false)}
 							class="th-btn-primary rounded-xl px-3 py-2.5 text-sm font-semibold"
 						>
-							{data.hasAdmin ? 'Admin Console' : 'One-Time Setup'}
+							Admin Console
 						</a>
 					{/if}
 					{#if data.user}
@@ -220,9 +219,6 @@
 			</div>
 		{/key}
 	</main>
-
-	<TinyWalkers />
-	<TinyPuppy />
 
 	<footer
 		class="th-card border-t py-7 text-xs"

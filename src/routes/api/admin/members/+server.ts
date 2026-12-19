@@ -27,7 +27,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 
 	const members = db
 		.prepare(
-			`SELECT u.id, u.name, u.phone, u.email, u.notes, u.created_at,
+			`SELECT u.id, u.name, u.phone, u.email, u.role, u.notes, u.created_at,
 			        (SELECT COUNT(*) FROM bookings b
 			          WHERE b.user_id = u.id OR b.member_phone = u.phone) AS booking_count,
 			        (SELECT COALESCE(SUM(b.amount_inr), 0) FROM bookings b
@@ -77,9 +77,11 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
 		let password = String(body.password || '');
 		let passwordSet = true;
+		let generatedPassword: string | null = null;
 		if (!password) {
-			// Walk-in members may not choose a password yet; admin can reset it later
+			// Walk-in members may not choose a password yet; admin can share or reset it later
 			password = `${crypto.randomBytes(9).toString('hex')}Aa1`;
+			generatedPassword = password;
 			passwordSet = false;
 		} else {
 			const pwCheck = validatePassword(password);
@@ -110,8 +112,17 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			welcome = await sendSignupWelcome(nameCheck.cleaned, phoneCheck.normalized);
 		}
 
-		const member = db.prepare('SELECT id, name, phone, email, notes, created_at FROM users WHERE id = ?').get(memberId);
-		return json({ ok: true, member, passwordSet, welcome }, { status: 201 });
+		const member = db.prepare('SELECT id, name, phone, email, role, notes, created_at FROM users WHERE id = ?').get(memberId);
+		return json(
+			{
+				ok: true,
+				member,
+				passwordSet,
+				...(generatedPassword ? { generatedPassword } : {}),
+				welcome
+			},
+			{ status: 201 }
+		);
 	}
 
 	if (action === 'update_member') {
@@ -151,7 +162,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			notes,
 			id
 		);
-		const member = db.prepare('SELECT id, name, phone, email, notes, created_at FROM users WHERE id = ?').get(id);
+		const member = db.prepare('SELECT id, name, phone, email, role, notes, created_at FROM users WHERE id = ?').get(id);
 		return json({ ok: true, member });
 	}
 

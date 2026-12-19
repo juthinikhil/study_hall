@@ -10,29 +10,48 @@ import {
 	type PlanType,
 	type ShiftId
 } from '#lib/data/floorplan';
-import { createSession, getUserFromCookies, hashPassword } from '#lib/server/auth';
-import { db, getSettingsMap } from '#lib/server/db';
+import { getUserFromCookies } from '#lib/server/auth';
+import { db, getSettingsMap, logAudit } from '#lib/server/db';
 import { dispatchBookingNotifications } from '#lib/server/messaging';
-import {
-	validateName,
-	validatePassword,
-	validatePhone,
-	validateStartDate
-} from '#lib/validation';
+import { validateName, validatePhone, validateStartDate } from '#lib/validation';
+
+const PAYMENT_STATUSES = ['paid', 'pending', 'partial'];
+const PAYMENT_MODES = ['cash', 'upi', 'online', 'other'];
+
+interface BookingRow {
+	id: number;
+	booking_code: string;
+	user_id: number | null;
+	member_name: string;
+	member_phone: string;
+	seat_id: string;
+	shift: ShiftId;
+	plan_type: string;
+	start_date: string;
+	end_date: string;
+	amount_inr: number;
+	status: string;
+	payment_status: string;
+	payment_mode: string;
+	receipt_no: string;
+}
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
+	const user = getUserFromCookies(cookies);
+	if (!user) {
+		return json({ error: 'Authentication required' }, { status: 401 });
+	}
+
 	const code = url.searchParams.get('code');
 	if (code) {
 		const row = db
 			.prepare('SELECT * FROM bookings WHERE booking_code = ?')
-			.get(code.trim().toUpperCase());
+			.get(code.trim().toUpperCase()) as BookingRow | undefined;
 		if (!row) return json({ error: 'Booking pass not found' }, { status: 404 });
+		if (user.role !== 'admin' && row.user_id !== user.id && row.member_phone !== user.phone) {
+			return json({ error: 'You do not have access to this booking.' }, { status: 403 });
+		}
 		return json({ booking: row });
-	}
-
-	const user = getUserFromCookies(cookies);
-	if (!user) {
-		return json({ error: 'Authentication required' }, { status: 401 });
 	}
 
 	if (user.role === 'admin') {
@@ -61,6 +80,11 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const body = await request.json().catch(() => null);
 	if (!body) return json({ error: 'Invalid JSON body' }, { status: 400 });
 
+	const user = getUserFromCookies(cookies);
+	if (!user) {
+		return json({ error: 'Please sign in to book a desk.' }, { status: 401 });
+	}
+
 	const settings = getSettingsMap();
 	const country = settings.default_country_code || '91';
 
@@ -71,12 +95,125 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		);
 	}
 
+	if (body.action === 'renew') {
+		const bookingCode = String(body.bookingCode || '').trim().toUpperCase();
+		if (!bookingCode) return json({ error: 'Booking code is required.' }, { status: 400 });
+
+		const planType = String(body.planType || 'monthly') as PlanType;
+		if (!['daily', 'weekly', 'monthly'].includes(planType)) {
+			return json({ error: 'Invalid plan type' }, { status: 400 });
+		}
+
+		const existing = db
+			.prepare('SELECT * FROM bookings WHERE booking_code = ?')
+			.get(bookingCode) as BookingRow | undefined;
+		if (!existing) return json({ error: 'Booking not found.' }, { status: 404 });
+		if (existing.status === 'cancelled') {
+			return json({ error: 'Cancelled bookings cannot be renewed.' }, { status: 400 });
+		}
+		if (
+			user.role !== 'admin' &&
+			existing.user_id !== user.id &&
+			existing.member_phone !== user.phone
+		) {
+			return json({ error: 'You do not have access to this booking.' }, { status: 403 });
+		}
+
+		const days = planType === 'daily' ? 1 : planType === 'weekly' ? 7 : 30;
+		const renewStart = addDaysIso(existing.end_date, 2);
+		const renewEnd = addDaysIso(renewStart, days);
+		const amountInr = calculatePrice(existing.shift, planType, resolveShifts(settings.rates_json));
+
+		let paymentStatus = 'pending';
+		let paymentMode = existing.payment_mode;
+		let receiptNo = existing.receipt_no;
+		if (user.role === 'admin') {
+			const rawStatus = String(body.paymentStatus || existing.payment_status);
+			paymentStatus = PAYMENT_STATUSES.includes(rawStatus) ? rawStatus : existing.payment_status;
+			const rawMode = String(body.paymentMode || existing.payment_mode);
+			paymentMode = PAYMENT_MODES.includes(rawMode) ? rawMode : existing.payment_mode;
+			if (body.receiptNo !== undefined) {
+				receiptNo = String(body.receiptNo || '').trim().slice(0, 60);
+			}
+		}
+
+		try {
+			db.exec('BEGIN IMMEDIATE');
+			const overlapping = db
+				.prepare(
+					`SELECT shift FROM bookings
+           WHERE seat_id = ? AND id != ? AND status != 'cancelled' AND start_date <= ? AND end_date >= ?`
+				)
+				.all(existing.seat_id, existing.id, renewEnd, renewStart) as Array<{ shift: ShiftId }>;
+
+			if (overlapping.some((b) => shiftsOverlap(existing.shift, b.shift))) {
+				db.exec('ROLLBACK');
+				return json(
+					{
+						error: `Seat ${existing.seat_id} is already reserved for an overlapping shift between ${renewStart} and ${renewEnd}. Renewal is not possible for these dates.`
+					},
+					{ status: 409 }
+				);
+			}
+
+			db.prepare(
+				`UPDATE bookings
+         SET end_date = ?, plan_type = ?, amount_inr = amount_inr + ?, payment_status = ?, payment_mode = ?, receipt_no = ?, expiry_alert_sent_at = NULL
+         WHERE id = ?`
+			).run(renewEnd, planType, amountInr, paymentStatus, paymentMode, receiptNo, existing.id);
+			db.exec('COMMIT');
+		} catch (err) {
+			try {
+				db.exec('ROLLBACK');
+			} catch {
+				// ignore
+			}
+			console.error('[bookings] renewal failed:', err);
+			return json({ error: 'Could not complete renewal. Try again.' }, { status: 500 });
+		}
+
+		const updated = db
+			.prepare('SELECT * FROM bookings WHERE booking_code = ?')
+			.get(bookingCode) as unknown as BookingRow;
+
+		const notif = await dispatchBookingNotifications({
+			booking_code: bookingCode,
+			member_name: updated.member_name,
+			member_phone: updated.member_phone,
+			seat_id: updated.seat_id,
+			zone_label: SEATS.find((s) => s.id === updated.seat_id)?.zoneLabel,
+			shift: updated.shift,
+			plan_type: planType,
+			start_date: updated.start_date,
+			end_date: renewEnd,
+			amount_inr: updated.amount_inr,
+			status: updated.status
+		});
+
+		db.prepare('UPDATE bookings SET whatsapp_status = ?, sms_status = ? WHERE booking_code = ?').run(
+			notif.whatsappStatus,
+			notif.smsStatus,
+			bookingCode
+		);
+
+		if (user.role === 'admin') {
+			logAudit({
+				adminId: user.id,
+				adminName: user.name,
+				action: 'renew_booking',
+				targetType: 'booking',
+				targetId: bookingCode,
+				detail: `Renewed ${planType} until ${renewEnd} (+₹${amountInr}, payment ${paymentStatus})`
+			});
+		}
+
+		return json({ ok: true, booking: updated, notifications: notif });
+	}
+
 	const seatId = String(body.seatId || '').trim().toUpperCase();
 	const shift = String(body.shift || 'fullday') as ShiftId;
 	const planType = String(body.planType || 'monthly') as PlanType;
 	const startDate = String(body.startDate || new Date().toISOString().slice(0, 10));
-	const password = String(body.password || '');
-	const createAccount = Boolean(body.createAccount);
 
 	const seatDef = SEATS.find((s) => s.id === seatId);
 	if (!seatDef) return json({ error: 'Invalid study hall seat ID' }, { status: 400 });
@@ -96,49 +233,25 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const phoneCheck = validatePhone(String(body.memberPhone || ''), country);
 	if (!phoneCheck.ok) return json({ error: phoneCheck.error }, { status: 400 });
 
-	let currentUser = getUserFromCookies(cookies);
-
-	if (!currentUser && createAccount) {
-		const pwCheck = validatePassword(password);
-		if (!pwCheck.ok) {
-			return json({ error: `Account creation: ${pwCheck.error}` }, { status: 400 });
-		}
-		const existing = db.prepare('SELECT id FROM users WHERE phone = ?').get(phoneCheck.normalized) as
-			| { id: number }
-			| undefined;
-		if (existing) {
-			return json(
-				{
-					error:
-						'An account already exists with this phone number. Uncheck "Create Account" or sign in first.'
-				},
-				{ status: 409 }
-			);
-		}
-		const info = db
-			.prepare('INSERT INTO users (name, phone, password_hash, role) VALUES (?, ?, ?, ?)')
-			.run(nameCheck.cleaned, phoneCheck.normalized, hashPassword(password), 'member');
-		const newId = Number(info.lastInsertRowid);
-		createSession(newId, cookies);
-		currentUser = {
-			id: newId,
-			name: nameCheck.cleaned,
-			phone: phoneCheck.normalized,
-			email: '',
-			role: 'member',
-			whatsapp_verified: 0
-		};
+	let paymentStatus = 'pending';
+	let paymentMode = 'upi';
+	let receiptNo = '';
+	if (user.role === 'admin') {
+		const rawStatus = String(body.paymentStatus || 'paid');
+		paymentStatus = PAYMENT_STATUSES.includes(rawStatus) ? rawStatus : 'paid';
+		const rawMode = String(body.paymentMode || 'cash');
+		paymentMode = PAYMENT_MODES.includes(rawMode) ? rawMode : 'cash';
+		receiptNo = String(body.receiptNo || '').trim().slice(0, 60);
+	} else {
+		const rawMode = String(body.paymentMode || 'upi');
+		paymentMode = PAYMENT_MODES.includes(rawMode) ? rawMode : 'upi';
 	}
 
 	const days = planType === 'daily' ? 1 : planType === 'weekly' ? 7 : 30;
 	const endDate = addDaysIso(startDate, days);
 	const amountInr = calculatePrice(shift, planType, resolveShifts(settings.rates_json));
 
-	const bookingCode = `SSH-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-${crypto.randomInt(
-		1000,
-		9999
-	)}`;
-
+	let bookingCode = '';
 	try {
 		db.exec('BEGIN IMMEDIATE');
 		const overlapping = db
@@ -158,12 +271,28 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			);
 		}
 
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const candidate = `SSH-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-${crypto.randomInt(
+				1000,
+				9999
+			)}`;
+			const taken = db.prepare('SELECT 1 FROM bookings WHERE booking_code = ?').get(candidate);
+			if (!taken) {
+				bookingCode = candidate;
+				break;
+			}
+		}
+		if (!bookingCode) {
+			db.exec('ROLLBACK');
+			return json({ error: 'Could not allocate unique booking code. Please retry.' }, { status: 500 });
+		}
+
 		db.prepare(
-			`INSERT INTO bookings (booking_code, user_id, member_name, member_phone, seat_id, shift, plan_type, start_date, end_date, amount_inr, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')`
+			`INSERT INTO bookings (booking_code, user_id, member_name, member_phone, seat_id, shift, plan_type, start_date, end_date, amount_inr, status, payment_status, payment_mode, receipt_no)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)`
 		).run(
 			bookingCode,
-			currentUser?.id ?? null,
+			user.id,
 			nameCheck.cleaned,
 			phoneCheck.normalized,
 			seatId,
@@ -171,7 +300,10 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			planType,
 			startDate,
 			endDate,
-			amountInr
+			amountInr,
+			paymentStatus,
+			paymentMode,
+			receiptNo
 		);
 		db.exec('COMMIT');
 	} catch (err) {

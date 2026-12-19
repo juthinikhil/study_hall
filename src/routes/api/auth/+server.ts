@@ -10,14 +10,34 @@ import {
 	hashPassword,
 	verifyPassword
 } from '#lib/server/auth';
-import { db, getSettingsMap, hasAdminAccount, setSetting } from '#lib/server/db';
+import { db, getSettingsMap, hasAdminAccount, logAudit, setSetting } from '#lib/server/db';
 import {
 	connectWhatsApp,
 	dispatchBookingNotifications,
 	sendSignupWelcome
 } from '#lib/server/messaging';
 import { createAndSendAdminOtp, verifyAndConsumeAdminOtp } from '#lib/server/otp';
+import { checkRateLimit } from '#lib/server/ratelimit';
 import { validateName, validatePassword, validatePhone } from '#lib/validation';
+
+const AUTH_WINDOW_MS = 15 * 60_000;
+
+function clientIp(getClientAddress: () => string): string {
+	try {
+		return getClientAddress() || 'unknown';
+	} catch {
+		return 'unknown';
+	}
+}
+
+function rateLimited(key: string, maxRequests: number) {
+	const res = checkRateLimit(key, maxRequests, AUTH_WINDOW_MS);
+	if (res.ok) return null;
+	return json(
+		{ error: `Too many attempts. Please wait ${res.retryAfterSec}s and try again.` },
+		{ status: 429, headers: { 'Retry-After': String(res.retryAfterSec) } }
+	);
+}
 
 async function claimSeatInvite(
 	tokenRaw: string,
@@ -25,11 +45,13 @@ async function claimSeatInvite(
 ): Promise<{
 	booking?: any;
 	notifications?: { whatsappStatus: string; smsStatus: string; waMeFallbackUrl: string };
-	error?: string;
+	inviteError?: string;
 }> {
 	const token = tokenRaw.trim().toUpperCase();
 	if (!token) return {};
-	const invite = db.prepare('SELECT * FROM seat_invites WHERE token = ?').get(token) as
+
+	let bookingCode = '';
+	let invite:
 		| {
 				token: string;
 				seat_id: string;
@@ -42,20 +64,24 @@ async function claimSeatInvite(
 				status: string;
 		  }
 		| undefined;
-	if (!invite || invite.status !== 'pending') {
-		return { error: 'This seat invite link is no longer active.' };
-	}
-
-	const seatDef = SEATS.find((s) => s.id === invite.seat_id);
-	if (!seatDef) return { error: 'Invited seat does not exist.' };
-
-	const bookingCode = `SSH-${invite.start_date.slice(2, 4)}${invite.start_date.slice(5, 7)}-${crypto.randomInt(
-		1000,
-		9999
-	)}`;
+	let seatDef: (typeof SEATS)[number] | undefined;
 
 	try {
 		db.exec('BEGIN IMMEDIATE');
+		invite = db.prepare('SELECT * FROM seat_invites WHERE token = ?').get(token) as
+			| typeof invite
+			| undefined;
+		if (!invite || invite.status !== 'pending') {
+			db.exec('ROLLBACK');
+			return { inviteError: 'This seat invite link is no longer active.' };
+		}
+
+		seatDef = SEATS.find((s) => s.id === invite!.seat_id);
+		if (!seatDef) {
+			db.exec('ROLLBACK');
+			return { inviteError: 'Invited seat does not exist.' };
+		}
+
 		const overlapping = db
 			.prepare(
 				`SELECT shift FROM bookings
@@ -63,9 +89,25 @@ async function claimSeatInvite(
 			)
 			.all(invite.seat_id, invite.end_date, invite.start_date) as Array<{ shift: ShiftId }>;
 
-		if (overlapping.some((b) => shiftsOverlap(invite.shift, b.shift))) {
+		if (overlapping.some((b) => shiftsOverlap(invite!.shift, b.shift))) {
 			db.exec('ROLLBACK');
-			return { error: `Desk ${invite.seat_id} was just booked by someone else.` };
+			return { inviteError: `Desk ${invite.seat_id} was just booked by someone else.` };
+		}
+
+		for (let attempt = 0; attempt < 10; attempt++) {
+			const candidate = `SSH-${invite.start_date.slice(2, 4)}${invite.start_date.slice(5, 7)}-${crypto.randomInt(
+				1000,
+				9999
+			)}`;
+			const taken = db.prepare('SELECT 1 FROM bookings WHERE booking_code = ?').get(candidate);
+			if (!taken) {
+				bookingCode = candidate;
+				break;
+			}
+		}
+		if (!bookingCode) {
+			db.exec('ROLLBACK');
+			return { inviteError: 'Could not allocate unique booking code. Please retry.' };
 		}
 
 		db.prepare(
@@ -97,7 +139,7 @@ async function claimSeatInvite(
 			// ignore
 		}
 		console.error('[auth] claimSeatInvite error:', err);
-		return { error: 'Could not claim invited seat.' };
+		return { inviteError: 'Could not claim invited seat.' };
 	}
 
 	const notif = await dispatchBookingNotifications({
@@ -133,13 +175,14 @@ export const GET: RequestHandler = async ({ cookies }) => {
 	});
 };
 
-export const POST: RequestHandler = async ({ request, cookies }) => {
+export const POST: RequestHandler = async ({ request, cookies, getClientAddress }) => {
 	const body = await request.json().catch(() => null);
 	if (!body) return json({ error: 'Invalid request body' }, { status: 400 });
 
 	const action = String(body.action || '');
 	const settings = getSettingsMap();
 	const country = settings.default_country_code || '91';
+	const ip = clientIp(getClientAddress);
 
 	if (action === 'logout') {
 		clearSession(cookies);
@@ -151,6 +194,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		if (!phoneCheck.ok) {
 			return json({ error: phoneCheck.error }, { status: 400 });
 		}
+		const limited = rateLimited(`auth:login:${ip}:${phoneCheck.normalized}`, 10);
+		if (limited) return limited;
 		const password = String(body.password || '');
 		if (!password) {
 			return json({ error: 'Password is required.' }, { status: 400 });
@@ -195,6 +240,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	}
 
 	if (action === 'signup') {
+		const limited = rateLimited(`auth:signup:${ip}`, 8);
+		if (limited) return limited;
+
 		const nameCheck = validateName(String(body.name || ''));
 		if (!nameCheck.ok) return json({ error: nameCheck.error }, { status: 400 });
 
@@ -218,12 +266,23 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			);
 		}
 
-		const info = db
-			.prepare(
-				'INSERT INTO users (name, phone, email, password_hash, role) VALUES (?, ?, ?, ?, ?)'
-			)
-			.run(nameCheck.cleaned, phoneCheck.normalized, email, hashPassword(password), 'member');
-		const userId = Number(info.lastInsertRowid);
+		let userId: number;
+		try {
+			const info = db
+				.prepare(
+					'INSERT INTO users (name, phone, email, password_hash, role) VALUES (?, ?, ?, ?, ?)'
+				)
+				.run(nameCheck.cleaned, phoneCheck.normalized, email, hashPassword(password), 'member');
+			userId = Number(info.lastInsertRowid);
+		} catch (err: any) {
+			if (String(err?.message || '').includes('UNIQUE')) {
+				return json(
+					{ error: 'An account with this phone number already exists. Please sign in.' },
+					{ status: 409 }
+				);
+			}
+			throw err;
+		}
 		createSession(userId, cookies);
 
 		const inviteToken = String(body.inviteToken || '').trim();
@@ -325,6 +384,14 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			setSetting('color_profile', body.colorProfile);
 		}
 		createSession(adminId, cookies);
+		logAudit({
+			adminId,
+			adminName: nameCheck.cleaned,
+			action: 'setup_admin',
+			targetType: 'user',
+			targetId: String(adminId),
+			detail: `One-time admin registration (${phoneCheck.normalized})`
+		});
 
 		let waStatus = null;
 		if (startWaPairing) {
@@ -348,6 +415,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	}
 
 	if (action === 'resignup_admin') {
+		const limited = rateLimited(`auth:admin_resignup:${ip}`, 6);
+		if (limited) return limited;
+
 		const current = getUserFromCookies(cookies);
 		const currentPassword = String(body.currentPassword || '');
 		const currentPhoneRaw = String(body.currentPhone || '');
@@ -407,8 +477,17 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			hashPassword(password),
 			existingAdmin.id
 		);
+		db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existingAdmin.id);
 		setSetting('admin_phone', phoneCheck.normalized);
 		createSession(existingAdmin.id, cookies);
+		logAudit({
+			adminId: existingAdmin.id,
+			adminName: nameCheck.cleaned,
+			action: 'resignup_admin',
+			targetType: 'user',
+			targetId: String(existingAdmin.id),
+			detail: `Admin re-registered: phone ${existingAdmin.phone} -> ${phoneCheck.normalized}`
+		});
 
 		let waStatus = null;
 		if (body.startWaPairing) {
@@ -432,6 +511,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		const phoneCheck = validatePhone(String(body.phone || ''), country);
 		if (!phoneCheck.ok) return json({ error: phoneCheck.error }, { status: 400 });
 
+		const limited = rateLimited(`auth:admin_otp:${ip}:${phoneCheck.normalized}`, 4);
+		if (limited) return limited;
+
 		const adminRow = db
 			.prepare("SELECT id FROM users WHERE phone = ? AND role = 'admin'")
 			.get(phoneCheck.normalized);
@@ -444,8 +526,10 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
 		const res = await createAndSendAdminOtp(phoneCheck.normalized);
 		if (!res.ok) return json({ error: res.error }, { status: 429 });
+		const maskedPhone = `${phoneCheck.normalized.slice(0, 2)}******${phoneCheck.normalized.slice(-4)}`;
 		return json({
 			ok: true,
+			maskedPhone,
 			whatsappStatus: res.whatsappStatus,
 			smsStatus: res.smsStatus
 		});
@@ -454,6 +538,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (action === 'reset_admin_password') {
 		const phoneCheck = validatePhone(String(body.phone || ''), country);
 		if (!phoneCheck.ok) return json({ error: phoneCheck.error }, { status: 400 });
+
+		const limited = rateLimited(`auth:admin_reset:${ip}:${phoneCheck.normalized}`, 8);
+		if (limited) return limited;
 
 		const otp = String(body.otp || '').trim();
 		if (!/^\d{6}$/.test(otp)) {
@@ -483,7 +570,16 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 			hashPassword(newPassword),
 			adminRow.id
 		);
+		db.prepare('DELETE FROM sessions WHERE user_id = ?').run(adminRow.id);
 		createSession(adminRow.id, cookies);
+		logAudit({
+			adminId: adminRow.id,
+			adminName: adminRow.name,
+			action: 'reset_admin_password',
+			targetType: 'user',
+			targetId: String(adminRow.id),
+			detail: `Admin password reset via OTP (${phoneCheck.normalized})`
+		});
 
 		return json({
 			ok: true,

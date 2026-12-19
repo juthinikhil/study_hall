@@ -8,7 +8,7 @@ if (!fs.existsSync(DATA_DIR)) {
 	fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'study-hall-booking.db');
+export const DB_PATH = path.join(DATA_DIR, 'study-hall-booking.db');
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
@@ -102,6 +102,36 @@ CREATE TABLE IF NOT EXISTS seat_invites (
 );
 
 CREATE INDEX IF NOT EXISTS idx_seat_invites_token ON seat_invites(token);
+
+CREATE TABLE IF NOT EXISTS waitlist (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+	member_name TEXT NOT NULL,
+	member_phone TEXT NOT NULL,
+	zone TEXT NOT NULL DEFAULT 'all',
+	seat_id TEXT DEFAULT '',
+	shift TEXT NOT NULL,
+	plan_type TEXT NOT NULL DEFAULT 'monthly',
+	start_date TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'waiting',
+	notified_at TEXT,
+	created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_waitlist_status ON waitlist(status, start_date);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	admin_id INTEGER,
+	admin_name TEXT NOT NULL,
+	action TEXT NOT NULL,
+	target_type TEXT DEFAULT '',
+	target_id TEXT DEFAULT '',
+	detail TEXT DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
 `);
 
 function addColumnIfMissing(table: string, column: string, definition: string): void {
@@ -114,6 +144,9 @@ function addColumnIfMissing(table: string, column: string, definition: string): 
 
 addColumnIfMissing('users', 'notes', "TEXT DEFAULT ''");
 addColumnIfMissing('bookings', 'expiry_alert_sent_at', 'TEXT');
+addColumnIfMissing('bookings', 'payment_status', "TEXT NOT NULL DEFAULT 'paid'");
+addColumnIfMissing('bookings', 'payment_mode', "TEXT NOT NULL DEFAULT 'cash'");
+addColumnIfMissing('bookings', 'receipt_no', "TEXT DEFAULT ''");
 
 const DEFAULT_SETTINGS: Record<string, string> = {
 	hall_name: 'Study Hall Booking',
@@ -252,6 +285,27 @@ export function logMessage(entry: {
 		entry.provider,
 		entry.status,
 		entry.summary,
+		entry.detail ?? ''
+	);
+}
+
+export function logAudit(entry: {
+	adminId?: number | null;
+	adminName: string;
+	action: string;
+	targetType?: string;
+	targetId?: string;
+	detail?: string;
+}): void {
+	db.prepare(`
+		INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, detail)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`).run(
+		entry.adminId ?? null,
+		entry.adminName,
+		entry.action,
+		entry.targetType ?? '',
+		entry.targetId ?? '',
 		entry.detail ?? ''
 	);
 }

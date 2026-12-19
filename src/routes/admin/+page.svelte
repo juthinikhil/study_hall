@@ -10,9 +10,10 @@
 	import InvitesPanel from '#lib/components/admin/InvitesPanel.svelte';
 	import LogbookPanel from '#lib/components/admin/LogbookPanel.svelte';
 	import MembersPanel from '#lib/components/admin/MembersPanel.svelte';
+	import OpsPanel from '#lib/components/admin/OpsPanel.svelte';
 	import RatesPanel from '#lib/components/admin/RatesPanel.svelte';
 	import WebsitePanel from '#lib/components/admin/WebsitePanel.svelte';
-	import { SHIFTS, formatDisplayPhone, type ShiftOption } from '#lib/data/floorplan';
+	import { SEATS, SHIFTS, formatDisplayPhone, type ShiftOption } from '#lib/data/floorplan';
 	import { THEME_PROFILES, type ThemeProfile } from '#lib/data/themes';
 	import { extractBookingCode } from '#lib/scanner/parse';
 	import { validateName, validatePassword, validatePhone } from '#lib/validation';
@@ -21,9 +22,11 @@
 		BellRing,
 		BookOpenCheck,
 		CheckCircle2,
+		Database,
 		IndianRupee,
 		Link2,
 		Lock,
+		Megaphone,
 		MessageSquare,
 		Palette,
 		PhoneCall,
@@ -72,7 +75,7 @@
 	);
 
 	// Admin Dashboard state
-	type AdminTab = 'invites' | 'wiring' | 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs';
+	type AdminTab = 'invites' | 'wiring' | 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs' | 'broadcast' | 'system';
 	let activeTab = $state<AdminTab>('invites');
 	let loadingDashboard = $state(false);
 	let settings = $state<Record<string, string>>({});
@@ -102,7 +105,10 @@
 		availableToday: 135,
 		totalRevenueInr: 0,
 		expiringSoonCount: 0,
-		totalMembersCount: 0
+		totalMembersCount: 0,
+		pendingDuesInr: 0,
+		pendingDuesCount: 0,
+		waitlistCount: 0
 	});
 
 	let waPairPhone = $state('');
@@ -116,6 +122,19 @@
 	let sendingExpiry = $state(false);
 	let confirmingCancelCode = $state<string | null>(null);
 	let cancellingCode = $state<string | null>(null);
+
+	let duesFilter = $state<'all' | 'pending'>('all');
+	let paymentEditCode = $state<string | null>(null);
+	let payEditStatus = $state<'paid' | 'pending' | 'partial'>('paid');
+	let payEditMode = $state<'cash' | 'upi' | 'online' | 'other'>('cash');
+	let payEditReceipt = $state('');
+	let savingPayment = $state(false);
+	let transferCode = $state<string | null>(null);
+	let transferSeatId = $state('');
+	let transferring = $state(false);
+	let renewCode = $state<string | null>(null);
+	let renewPlan = $state<'daily' | 'weekly' | 'monthly'>('monthly');
+	let renewing = $state(false);
 
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -172,7 +191,7 @@
 		const codeParam = page.url.searchParams.get('code');
 		if (
 			tabParam &&
-			['wiring', 'bookings', 'members', 'logbook', 'rates', 'website', 'alerts', 'logs'].includes(
+			['invites', 'wiring', 'bookings', 'members', 'logbook', 'rates', 'website', 'alerts', 'logs', 'broadcast', 'system'].includes(
 				tabParam
 			)
 		) {
@@ -440,8 +459,14 @@
 				body: JSON.stringify({ action: 'wa_qr' })
 			});
 			const payload = await res.json();
+			if (!res.ok) {
+				actionError = payload.error || 'Could not generate WhatsApp QR code.';
+				return;
+			}
 			waStatus = payload.waStatus;
 			showToast('QR Code ready — scan with WhatsApp Linked Devices.');
+		} catch {
+			actionError = 'Network error requesting QR code.';
 		} finally {
 			saving = false;
 		}
@@ -449,6 +474,7 @@
 
 	async function disconnectWa() {
 		saving = true;
+		actionError = '';
 		try {
 			const res = await fetch('/api/admin', {
 				method: 'POST',
@@ -456,8 +482,14 @@
 				body: JSON.stringify({ action: 'wa_disconnect' })
 			});
 			const payload = await res.json();
+			if (!res.ok) {
+				actionError = payload.error || 'Could not disconnect WhatsApp.';
+				return;
+			}
 			waStatus = payload.waStatus;
 			showToast('WhatsApp device unlinked.');
+		} catch {
+			actionError = 'Network error disconnecting WhatsApp.';
 		} finally {
 			saving = false;
 		}
@@ -525,14 +557,22 @@
 	}
 
 	async function resendPass(code: string) {
-		const res = await fetch('/api/admin', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'resend_pass', bookingCode: code })
-		});
-		if (res.ok) {
-			showToast(`Re-sent WhatsApp Barcode Pass & SMS for ${code}`);
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'resend_pass', bookingCode: code })
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				actionError = payload.error || `Failed to resend pass ${code}.`;
+				return;
+			}
+			showToast(`Re-sent WhatsApp Barcode Pass & SMS for ${code}${alertSuffix(payload.notifications)}`);
 			await loadDashboard();
+		} catch {
+			actionError = `Network error resending pass ${code}.`;
 		}
 	}
 
@@ -566,26 +606,158 @@
 	}
 
 	async function clearDemoBookings() {
-		const res = await fetch('/api/admin', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'clear_demo' })
-		});
-		if (res.ok) {
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'clear_demo' })
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				actionError = payload.error || 'Could not clear sample bookings.';
+				return;
+			}
 			showToast('Sample bookings cleared.');
 			await loadDashboard();
+		} catch {
+			actionError = 'Network error clearing sample bookings.';
 		}
 	}
 
-	let filteredBookings = $derived(
-		searchBooking.trim()
-			? bookings.filter((b) =>
-					`${b.booking_code} ${b.member_name} ${b.member_phone} ${b.seat_id}`
-						.toLowerCase()
-						.includes(searchBooking.trim().toLowerCase())
-				)
-			: bookings
-	);
+	function openPaymentEdit(b: any) {
+		paymentEditCode = b.booking_code;
+		payEditStatus = ['paid', 'pending', 'partial'].includes(b.payment_status) ? b.payment_status : 'pending';
+		payEditMode = ['cash', 'upi', 'online', 'other'].includes(b.payment_mode) ? b.payment_mode : 'cash';
+		payEditReceipt = b.receipt_no || '';
+	}
+
+	async function updatePayment(
+		code: string,
+		paymentStatus: string,
+		paymentMode: string,
+		receiptNo: string
+	) {
+		if (savingPayment) return;
+		savingPayment = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'update_payment',
+					bookingCode: code,
+					paymentStatus,
+					paymentMode,
+					receiptNo
+				})
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				actionError = payload.error || `Could not update payment for ${code}.`;
+				return;
+			}
+			paymentEditCode = null;
+			showToast(`Payment for ${code} marked ${paymentStatus.toUpperCase()} (${paymentMode.toUpperCase()}).`);
+			await loadDashboard();
+		} catch {
+			actionError = 'Network error updating payment.';
+		} finally {
+			savingPayment = false;
+		}
+	}
+
+	function openTransfer(b: any) {
+		transferCode = b.booking_code;
+		transferSeatId = SEATS.find((s) => s.id !== b.seat_id)?.id ?? '';
+		renewCode = null;
+	}
+
+	async function confirmTransfer() {
+		if (!transferCode || !transferSeatId || transferring) return;
+		transferring = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'transfer_seat',
+					bookingCode: transferCode,
+					newSeatId: transferSeatId
+				})
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				actionError = payload.error || `Could not transfer ${transferCode}.`;
+				return;
+			}
+			showToast(`Transferred ${transferCode} to Desk ${transferSeatId}.${alertSuffix(payload.notifications)}`);
+			transferCode = null;
+			await loadDashboard();
+		} catch {
+			actionError = 'Network error transferring seat.';
+		} finally {
+			transferring = false;
+		}
+	}
+
+	function openRenew(b: any) {
+		renewCode = b.booking_code;
+		renewPlan = 'monthly';
+		transferCode = null;
+	}
+
+	async function confirmRenew() {
+		if (!renewCode || renewing) return;
+		renewing = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'renew_booking',
+					bookingCode: renewCode,
+					planType: renewPlan,
+					paymentStatus: 'paid',
+					paymentMode: 'cash'
+				})
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				actionError = payload.error || `Could not renew ${renewCode}.`;
+				return;
+			}
+			showToast(
+				`Renewed ${renewCode} (${renewPlan}) until ${payload.booking.end_date}.${alertSuffix(payload.notifications)}`
+			);
+			renewCode = null;
+			await loadDashboard();
+		} catch {
+			actionError = 'Network error renewing booking.';
+		} finally {
+			renewing = false;
+		}
+	}
+
+	let transferBooking = $derived(bookings.find((b) => b.booking_code === transferCode));
+	let transferSeatOptions = $derived(SEATS.filter((s) => s.id !== transferBooking?.seat_id));
+
+	let filteredBookings = $derived.by(() => {
+		let list = bookings;
+		if (duesFilter === 'pending') {
+			list = list.filter((b) => b.payment_status === 'pending' || b.payment_status === 'partial');
+		}
+		const q = searchBooking.trim().toLowerCase();
+		if (q) {
+			list = list.filter((b) =>
+				`${b.booking_code} ${b.member_name} ${b.member_phone} ${b.seat_id}`.toLowerCase().includes(q)
+			);
+		}
+		return list;
+	});
 </script>
 
 <div class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
@@ -965,7 +1137,7 @@
 
 		<!-- Hairline KPI Ledger Strip -->
 		<div
-			class="th-card mb-6 grid grid-cols-2 divide-x divide-y overflow-hidden border lg:grid-cols-5 lg:divide-y-0"
+			class="th-card mb-6 grid grid-cols-2 divide-x divide-y overflow-hidden border lg:grid-cols-6 lg:divide-y-0"
 			style="border-color: var(--th-border);"
 		>
 			<div class="px-5 py-4" style="border-color: var(--th-border);">
@@ -985,6 +1157,19 @@
 				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Revenue</div>
 				<div class="mt-1 font-mono text-2xl font-bold">₹{stats.totalRevenueInr}</div>
 			</div>
+			<button
+				type="button"
+				onclick={() => {
+					activeTab = 'bookings';
+					duesFilter = 'pending';
+				}}
+				class="px-5 py-4 text-left transition hover:opacity-80"
+				style="border-color: var(--th-border);"
+			>
+				<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Pending Dues</div>
+				<div class="mt-1 font-mono text-2xl font-bold text-rose-600">₹{stats.pendingDuesInr}</div>
+				<div class="text-[10px] font-semibold" style="color: var(--th-muted);">{stats.pendingDuesCount} unpaid</div>
+			</button>
 			<button
 				type="button"
 				onclick={() => (activeTab = 'members')}
@@ -1032,6 +1217,11 @@
 						<BookOpenCheck class="h-4 w-4 shrink-0" />
 						<span>Logbook</span>
 					</button>
+					<button type="button" onclick={() => (activeTab = 'broadcast')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'broadcast' ? 'th-rail-item-active' : ''}">
+						<Megaphone class="h-4 w-4 shrink-0" />
+						<span>Broadcast &amp; Waitlist</span>
+						<span class="ml-auto font-mono text-[10px] opacity-65">{stats.waitlistCount}</span>
+					</button>
 
 					<div class="hidden px-3 pt-4 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">
 						System
@@ -1057,6 +1247,10 @@
 						<Send class="h-4 w-4 shrink-0" />
 						<span>Outbox</span>
 						<span class="ml-auto font-mono text-[10px] opacity-65">{logs.length}</span>
+					</button>
+					<button type="button" onclick={() => (activeTab = 'system')} class="th-rail-item shrink-0 whitespace-nowrap {activeTab === 'system' ? 'th-rail-item-active' : ''}">
+						<Database class="h-4 w-4 shrink-0" />
+						<span>Backups &amp; Audit</span>
 					</button>
 				</div>
 			</aside>
@@ -1407,7 +1601,27 @@
 							</button>
 						</form>
 
-						<div class="flex gap-2">
+						<div class="flex flex-wrap gap-2">
+							<div class="th-muted-box inline-flex rounded-xl border p-0.5">
+								<button
+									type="button"
+									onclick={() => (duesFilter = 'all')}
+									class="rounded-lg px-3 py-1.5 text-xs font-bold transition {duesFilter === 'all'
+										? 'th-btn-primary shadow-xs'
+										: 'opacity-70'}"
+								>
+									All
+								</button>
+								<button
+									type="button"
+									onclick={() => (duesFilter = 'pending')}
+									class="rounded-lg px-3 py-1.5 text-xs font-bold transition {duesFilter === 'pending'
+										? 'th-btn-primary shadow-xs'
+										: 'opacity-70'}"
+								>
+									Pending Dues
+								</button>
+							</div>
 							<input
 								type="search"
 								bind:value={searchBooking}
@@ -1436,6 +1650,7 @@
 								<th class="px-4 py-3">Desk</th>
 								<th class="px-4 py-3">Member</th>
 								<th class="px-4 py-3">Shift / Dates</th>
+								<th class="px-4 py-3">Payment</th>
 								<th class="px-4 py-3">Alerts</th>
 								<th class="px-4 py-3">Status</th>
 								<th class="px-4 py-3 text-right">Actions</th>
@@ -1458,6 +1673,46 @@
 										<div class="font-semibold uppercase">{b.shift} · ₹{b.amount_inr}</div>
 										<div class="font-mono text-[11px]" style="color: var(--th-muted);">
 											{b.start_date} → {b.end_date}
+										</div>
+									</td>
+									<td class="px-4 py-3">
+										<span
+											class="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase {b.payment_status === 'paid'
+												? 'bg-emerald-500/15 text-emerald-700'
+												: b.payment_status === 'partial'
+													? 'bg-amber-500/15 text-amber-700'
+													: 'bg-rose-500/15 text-rose-700'}"
+										>
+											{b.payment_status || 'pending'}
+										</span>
+										<div class="mt-0.5 text-[10px] font-bold uppercase" style="color: var(--th-muted);">
+											{(b.payment_mode || '—').toUpperCase()}
+										</div>
+										{#if b.receipt_no}
+											<div class="font-mono text-[10px]" style="color: var(--th-muted);">#{b.receipt_no}</div>
+										{/if}
+										<div class="mt-1 flex gap-1">
+											<button
+												type="button"
+												disabled={savingPayment}
+												onclick={() =>
+													updatePayment(
+														b.booking_code,
+														b.payment_status === 'paid' ? 'pending' : 'paid',
+														b.payment_mode || 'cash',
+														b.receipt_no || ''
+													)}
+												class="th-muted-box rounded-lg border px-2 py-0.5 text-[10px] font-bold disabled:opacity-50"
+											>
+												{b.payment_status === 'paid' ? 'Mark Pending' : 'Mark Paid'}
+											</button>
+											<button
+												type="button"
+												onclick={() => openPaymentEdit(b)}
+												class="th-muted-box rounded-lg border px-2 py-0.5 text-[10px] font-bold"
+											>
+												Edit
+											</button>
 										</div>
 									</td>
 									<td class="px-4 py-3">
@@ -1498,6 +1753,20 @@
 											{#if b.status !== 'cancelled'}
 												<button
 													type="button"
+													onclick={() => openTransfer(b)}
+													class="th-muted-box rounded-lg border px-2.5 py-1 text-[11px] font-bold"
+												>
+													Transfer
+												</button>
+												<button
+													type="button"
+													onclick={() => openRenew(b)}
+													class="th-muted-box rounded-lg border px-2.5 py-1 text-[11px] font-bold"
+												>
+													Renew
+												</button>
+												<button
+													type="button"
 													disabled={cancellingCode === b.booking_code}
 													onclick={() => cancelBooking(b.booking_code)}
 													class="rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 {confirmingCancelCode ===
@@ -1515,10 +1784,125 @@
 										</div>
 									</td>
 								</tr>
+								{#if paymentEditCode === b.booking_code}
+									<tr class="th-muted-box">
+										<td colspan="8" class="px-4 py-3">
+											<div class="flex flex-wrap items-center gap-2">
+												<span class="text-[11px] font-bold">Payment · {b.booking_code}</span>
+												<select
+													bind:value={payEditStatus}
+													class="th-input rounded-lg border px-2 py-1 text-xs font-semibold"
+												>
+													<option value="paid">Paid</option>
+													<option value="pending">Pending</option>
+													<option value="partial">Partial</option>
+												</select>
+												<select
+													bind:value={payEditMode}
+													class="th-input rounded-lg border px-2 py-1 text-xs font-semibold"
+												>
+													<option value="cash">Cash</option>
+													<option value="upi">UPI</option>
+													<option value="online">Online</option>
+													<option value="other">Other</option>
+												</select>
+												<input
+													type="text"
+													maxlength={60}
+													bind:value={payEditReceipt}
+													placeholder="Receipt No (optional)"
+													class="th-input rounded-lg border px-2 py-1 font-mono text-xs"
+												/>
+												<button
+													type="button"
+													disabled={savingPayment}
+													onclick={() =>
+														updatePayment(b.booking_code, payEditStatus, payEditMode, payEditReceipt.trim())}
+													class="th-btn-primary rounded-lg px-3 py-1 text-[11px] font-bold disabled:opacity-50"
+												>
+													{savingPayment ? 'Saving...' : 'Save'}
+												</button>
+												<button
+													type="button"
+													onclick={() => (paymentEditCode = null)}
+													class="th-muted-box rounded-lg border px-3 py-1 text-[11px] font-bold"
+												>
+													Cancel
+												</button>
+											</div>
+										</td>
+									</tr>
+								{/if}
 							{/each}
 						</tbody>
 					</table>
 				</div>
+
+				{#if transferCode}
+					<div transition:slide class="th-card rounded-2xl border p-4">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="text-xs font-bold">
+								Transfer {transferCode}
+								{#if transferBooking}<span class="font-mono" style="color: var(--th-muted);">(Desk {transferBooking.seat_id})</span>{/if}
+								to:
+							</span>
+							<select
+								bind:value={transferSeatId}
+								class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold"
+							>
+								{#each transferSeatOptions as s}
+									<option value={s.id}>{s.id} · {s.zoneLabel}</option>
+								{/each}
+							</select>
+							<button
+								type="button"
+								disabled={transferring || !transferSeatId}
+								onclick={confirmTransfer}
+								class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
+							>
+								{transferring ? 'Transferring...' : 'Confirm Transfer'}
+							</button>
+							<button
+								type="button"
+								onclick={() => (transferCode = null)}
+								class="th-muted-box rounded-xl border px-3 py-2 text-xs font-bold"
+							>
+								Cancel
+							</button>
+						</div>
+					</div>
+				{/if}
+
+				{#if renewCode}
+					<div transition:slide class="th-card rounded-2xl border p-4">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="text-xs font-bold">Renew {renewCode} for:</span>
+							<select
+								bind:value={renewPlan}
+								class="th-input rounded-xl border px-3 py-2 text-xs font-semibold"
+							>
+								<option value="daily">Daily (1 day)</option>
+								<option value="weekly">Weekly (7 days)</option>
+								<option value="monthly">Monthly (30 days)</option>
+							</select>
+							<button
+								type="button"
+								disabled={renewing}
+								onclick={confirmRenew}
+								class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
+							>
+								{renewing ? 'Renewing...' : 'Confirm Renew (Paid · Cash)'}
+							</button>
+							<button
+								type="button"
+								onclick={() => (renewCode = null)}
+								class="th-muted-box rounded-xl border px-3 py-2 text-xs font-bold"
+							>
+								Cancel
+							</button>
+						</div>
+					</div>
+				{/if}
 			</div>
 		{:else if activeTab === 'members'}
 			<MembersPanel onToast={showToast} onError={(m) => (actionError = m)} />
@@ -1530,6 +1914,10 @@
 			<WebsitePanel bind:settings {themeProfiles} {saving} onSave={saveAllSettings} />
 		{:else if activeTab === 'alerts'}
 			<ExpiryPanel {expiringBookings} sending={sendingExpiry} onSendNow={sendExpiryAlertsNow} />
+		{:else if activeTab === 'broadcast'}
+			<OpsPanel mode="broadcast" onToast={showToast} onError={(m) => (actionError = m)} onRefresh={loadDashboard} />
+		{:else if activeTab === 'system'}
+			<OpsPanel mode="system" onToast={showToast} onError={(m) => (actionError = m)} />
 		{:else}
 			<div class="th-card overflow-x-auto rounded-3xl border" in:fly={{ y: 8, duration: 220 }}>
 				<table class="w-full text-left text-xs">

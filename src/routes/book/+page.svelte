@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { fly, scale } from 'svelte/transition';
 	import FloorPlan, { type SeatLive } from '#lib/components/FloorPlan.svelte';
 	import {
 		PLANS,
 		SHIFTS,
+		ZONES,
 		addDaysIso,
 		calculatePrice,
 		type PlanType,
@@ -19,6 +20,7 @@
 	} from '#lib/validation';
 	import {
 		AlertCircle,
+		BellRing,
 		Check,
 		CheckCircle2,
 		Clock,
@@ -56,6 +58,17 @@
 	let memberPhone = $state(untrack(() => data.user?.phone ?? ''));
 	let createAccount = $state(false);
 	let accountPassword = $state('');
+	let paymentMode = $state<'upi' | 'cash' | 'online'>('upi');
+
+	let wlZone = $state('all');
+	let wlSeatId = $state('');
+	let wlShift = $state<ShiftId>(untrack(() => data.initialShift));
+	let wlPlan = $state<PlanType>(untrack(() => data.initialPlan ?? 'monthly'));
+	let wlStartDate = $state(untrack(() => data.initialDate));
+	let wlEntries = $state<any[]>([]);
+	let wlSubmitting = $state(false);
+	let wlError = $state('');
+	let wlSuccess = $state('');
 
 	let submitting = $state(false);
 	let bookingError = $state('');
@@ -186,7 +199,8 @@
 					memberName: nCheck.cleaned,
 					memberPhone: pCheck.normalized,
 					createAccount: !data.user && createAccount,
-					password: accountPassword
+					password: accountPassword,
+					paymentMode
 				})
 			});
 			const payload = await res.json();
@@ -201,6 +215,75 @@
 			bookingError = 'Network error while confirming seat. Please retry.';
 		} finally {
 			submitting = false;
+		}
+	}
+
+	async function loadWaitlist() {
+		try {
+			const res = await fetch('/api/waitlist');
+			if (res.ok) {
+				const payload = await res.json();
+				wlEntries = (payload.entries ?? []).filter((e: any) => e.status === 'waiting');
+			}
+		} catch {
+			// Waitlist preview is best-effort; joining still surfaces errors inline
+		}
+	}
+
+	onMount(() => {
+		if (data.user && data.user.role !== 'admin') loadWaitlist();
+	});
+
+	async function joinWaitlist(e: SubmitEvent) {
+		e.preventDefault();
+		wlError = '';
+		wlSuccess = '';
+		wlSubmitting = true;
+		try {
+			const res = await fetch('/api/waitlist', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'join',
+					zone: wlZone,
+					seatId: wlSeatId.trim().toUpperCase(),
+					shift: wlShift,
+					planType: wlPlan,
+					startDate: wlStartDate
+				})
+			});
+			const payload = await res.json();
+			if (!res.ok) {
+				wlError = payload.error || 'Could not join the waitlist. Please retry.';
+				return;
+			}
+			wlSuccess = 'Added! We will alert you on WhatsApp when a matching desk opens.';
+			await loadWaitlist();
+		} catch {
+			wlError = 'Network error. Please retry.';
+		} finally {
+			wlSubmitting = false;
+		}
+	}
+
+	async function cancelWaitlist(id: number) {
+		wlError = '';
+		wlSuccess = '';
+		try {
+			const res = await fetch('/api/waitlist', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'cancel', id })
+			});
+			const payload = await res.json();
+			if (!res.ok) {
+				wlError = payload.error || 'Could not cancel this entry.';
+				return;
+			}
+			wlEntries = wlEntries.filter((entry) => entry.id !== id);
+			wlSuccess = 'Waitlist entry cancelled.';
+		} catch {
+			wlError = 'Network error. Please retry.';
 		}
 	}
 </script>
@@ -413,6 +496,21 @@
 						{/if}
 					</label>
 
+					<label class="block">
+						<span class="mb-1 block text-xs font-bold">Payment Mode</span>
+						<select
+							bind:value={paymentMode}
+							class="th-input w-full rounded-xl border px-3 py-2 text-sm font-semibold"
+						>
+							<option value="upi">UPI</option>
+							<option value="cash">Cash</option>
+							<option value="online">Online</option>
+						</select>
+						<span class="mt-1 block text-[11px]" style="color: var(--th-muted);">
+							Reception confirms payment on arrival.
+						</span>
+					</label>
+
 					{#if !data.user}
 						<div class="th-muted-box rounded-2xl border p-3.5">
 							<label class="flex cursor-pointer items-center gap-2 text-xs font-semibold">
@@ -481,6 +579,124 @@
 					</span>
 				</div>
 			</div>
+
+			{#if data.user && data.user.role !== 'admin'}
+				<div class="th-card mt-5 rounded-3xl border p-5 shadow-2xs">
+					<div class="flex items-center gap-2 text-[11px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">
+						<BellRing class="h-4 w-4" />
+						<span>Join Waitlist</span>
+					</div>
+					<p class="mt-1 text-[11px]" style="color: var(--th-muted);">
+						Fully booked? Get a WhatsApp alert when a matching desk opens.
+					</p>
+
+					<form onsubmit={joinWaitlist} class="mt-3 space-y-2.5">
+						<label class="block">
+							<span class="mb-1 block text-[11px] font-bold">Preferred Zone</span>
+							<select
+								bind:value={wlZone}
+								class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold"
+							>
+								{#each ZONES as z}
+									<option value={z.id}>{z.label}</option>
+								{/each}
+							</select>
+						</label>
+
+						<label class="block">
+							<span class="mb-1 block text-[11px] font-bold">Specific Desk (Optional)</span>
+							<input
+								type="text"
+								bind:value={wlSeatId}
+								placeholder="Blank = any open desk in zone"
+								class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs"
+							/>
+						</label>
+
+						<div class="grid grid-cols-2 gap-2.5">
+							<label class="block">
+								<span class="mb-1 block text-[11px] font-bold">Shift</span>
+								<select
+									bind:value={wlShift}
+									class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold"
+								>
+									{#each activeShifts as shift}
+										<option value={shift.id}>{shift.label}</option>
+									{/each}
+								</select>
+							</label>
+							<label class="block">
+								<span class="mb-1 block text-[11px] font-bold">Plan</span>
+								<select
+									bind:value={wlPlan}
+									class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold"
+								>
+									{#each PLANS as plan}
+										<option value={plan.id}>{plan.label}</option>
+									{/each}
+								</select>
+							</label>
+						</div>
+
+						<label class="block">
+							<span class="mb-1 block text-[11px] font-bold">Start Date</span>
+							<input
+								type="date"
+								min={data.initialDate}
+								bind:value={wlStartDate}
+								class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold"
+							/>
+						</label>
+
+						{#if wlError}
+							<div class="rounded-xl border border-rose-300/60 bg-rose-500/10 px-3 py-2 text-[11px] font-semibold text-rose-700">
+								{wlError}
+							</div>
+						{/if}
+						{#if wlSuccess}
+							<div class="rounded-xl border border-emerald-300/60 bg-emerald-500/10 px-3 py-2 text-[11px] font-semibold text-emerald-700">
+								{wlSuccess}
+							</div>
+						{/if}
+
+						<button
+							type="submit"
+							disabled={wlSubmitting}
+							class="th-btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold shadow-sm disabled:opacity-60"
+						>
+							<BellRing class="h-3.5 w-3.5" />
+							<span>{wlSubmitting ? 'Adding...' : 'Notify Me When Open'}</span>
+						</button>
+					</form>
+
+					{#if wlEntries.length > 0}
+						<div class="mt-4 space-y-2">
+							<div class="text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">
+								My Active Waitlist Entries
+							</div>
+							{#each wlEntries as entry (entry.id)}
+								<div class="th-muted-box flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px]">
+									<div class="min-w-0">
+										<div class="truncate font-bold">
+											{entry.seat_id || (ZONES.find((z) => z.id === entry.zone)?.label ?? entry.zone)}
+										</div>
+										<div class="font-mono text-[10px]" style="color: var(--th-muted);">
+											{entry.shift} · {entry.plan_type} · {entry.start_date}
+										</div>
+									</div>
+									<button
+										type="button"
+										onclick={() => cancelWaitlist(entry.id)}
+										class="shrink-0 rounded-lg border border-rose-300/60 bg-rose-500/10 px-2.5 py-1 text-[10px] font-bold text-rose-700 transition hover:bg-rose-500/20"
+									>
+										Cancel
+									</button>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/if}
 		</div>
 	</div>
 </div>

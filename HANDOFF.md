@@ -16,7 +16,7 @@ Use this document to continue development, testing, or operations directly on th
   - **Runtime**: Node `v22.22.1` (`/usr/bin/node`) using built-in `node:sqlite` (`DatabaseSync`)
   - **SQLite Database**: `/home/juthi/projects/study-hall-booking/data/study-hall-booking.db`
   - **WhatsApp Session Dir**: `/home/juthi/projects/study-hall-booking/data/whatsapp-auth/`
-  - **Local AI (Ollama)**: `http://127.0.0.1:11434/api/chat` using `qwen3:4b-instruct-16k`
+  - **Local AI (Ollama)**: `http://127.0.0.1:11434/api/chat` using `qwen3.5:4b` (configurable via `LOCAL_AI_MODEL`)
 - **Windows Local Copy**: `C:\Users\juthi\.gemini\antigravity\scratch\study-hall-booking`
 
 ---
@@ -55,7 +55,7 @@ Use this document to continue development, testing, or operations directly on th
 - `src/lib/server/auth.ts`: `scrypt` password hashing + `study_hall_session` `HttpOnly` cookie.
 - `src/lib/server/barcode.ts`: `generateBarcodeSvg`, `generateBarcodePngBuffer`, `generatePassPng` (uses system DejaVu/Segoe fonts + `resvg-wasm`).
 - `src/lib/server/messaging.ts`: Baileys WhatsApp socket manager (with `sessionGeneration` guard, QR + 8-digit pairing code, `ensureAuthDir` in `saveCreds`), Meta Cloud API, Twilio, Fast2SMS, MSG91, Webhook, and Outbox simulation fallback.
-- `src/lib/server/ai.ts`: Calls local Ollama `qwen3:4b-instruct-16k` for `/api/ai-help`.
+- `src/lib/server/ai.ts`: Calls local Ollama `qwen3.5:4b` for `/api/ai-help`.
 - API Routes:
   - `GET /api/seats?date=YYYY-MM-DD&shift=...`
   - `GET/POST /api/bookings`
@@ -92,4 +92,4 @@ cd /home/juthi/projects/study-hall-booking
 git status
 ```
 
-> **Note on Ubuntu Node/npm**: `/usr/bin/node` (`v22.22.1`) is installed on Ubuntu, while `npm` was not installed globally at last check. Production `node_modules/` (pure JS + WASM) is already present in `/home/juthi/projects/study-hall-booking/node_modules`. If you want to run `npm run build` or `npx playwright test` directly on Ubuntu, install `npm` (`sudo apt update && sudo apt install -y npm`) or use `nvm`.
+> **Note on Ubuntu Node/npm**: Node `v22.22.1` and `npm` are installed at `/home/juthi/.local/bin/`. If `node_modules/.bin/*` ever shows `node.exe: not found`, re-run `npm install` on Ubuntu to regenerate Linux bin shims.

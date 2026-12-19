@@ -4,8 +4,6 @@
 	import QRCode from 'qrcode';
 	import CameraScanner from '../src/lib/components/CameraScanner.svelte';
 	import FloorPlan, { type SeatLive } from '../src/lib/components/FloorPlan.svelte';
-	import TinyWalkers from '../src/lib/components/TinyWalkers.svelte';
-	import TinyPuppy from '../src/lib/components/TinyPuppy.svelte';
 	import {
 		PLANS,
 		SEATS,
@@ -278,6 +276,7 @@
 	let invName = $state('');
 	let invPhone = $state('');
 	let lastSpaInvite = $state<{ url: string; waUrl: string; token: string; seatId: string } | null>(null);
+	let activeInviteToken = $state('');
 	let oldName = $state('');
 	let oldPhone = $state('');
 	let oldSeatId = $state('S-001');
@@ -357,6 +356,15 @@
 		adminPhone = localStorage.getItem(LS_ADMIN_PHONE) || '';
 		logs = loadJson<OutboxLog[]>(LS_LOGS, []);
 		invites = loadJson<SeatInviteRecord[]>('studyhall_spa_invites', []);
+		const urlInvite = new URLSearchParams(window.location.search).get('invite')?.trim().toUpperCase() || '';
+		if (urlInvite) {
+			const matchInv = invites.find((i) => i.token === urlInvite && i.status === 'pending');
+			if (matchInv) {
+				activeInviteToken = matchInv.token;
+				if (!uName && matchInv.invitee_name) uName = matchInv.invitee_name;
+				if (!uPhone && matchInv.invitee_phone) uPhone = matchInv.invitee_phone;
+			}
+		}
 		const savedSite = loadJson<Partial<SiteSettings>>(LS_SETTINGS, {});
 		site = { ...DEFAULT_SITE, ...savedSite };
 		if (!isThemeId(site.colorProfile)) site.colorProfile = DEFAULT_THEME;
@@ -429,6 +437,18 @@
 		const seatDef = SEATS.find((s) => s.id === invSeatId) ?? SEATS[0];
 		const days = invPlan === 'daily' ? 1 : invPlan === 'weekly' ? 7 : 30;
 		const endDate = addDaysIso(invStartDate, days);
+		const overlap = bookings.some(
+			(b) =>
+				b.seat_id === seatDef.id &&
+				b.status !== 'cancelled' &&
+				b.start_date <= endDate &&
+				b.end_date >= invStartDate &&
+				shiftsOverlap(invShift, b.shift)
+		);
+		if (overlap) {
+			adminError = `Desk ${seatDef.id} already has an overlapping booking between ${invStartDate} and ${endDate}.`;
+			return;
+		}
 		const amountInr = calculatePrice(invShift, invPlan, resolveShifts(site.ratesJson));
 		const token = `INV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 		const phoneNorm = invPhone.trim() ? validatePhone(invPhone).normalized : '';
@@ -478,7 +498,23 @@
 			adminError = pCheck.error || 'Enter a valid phone.';
 			return;
 		}
+		if (!oldStartDate || !oldEndDate || oldEndDate < oldStartDate) {
+			adminError = 'Valid Until date cannot be before Start Date.';
+			return;
+		}
 		const seatDef = SEATS.find((s) => s.id === oldSeatId) ?? SEATS[0];
+		const overlap = bookings.some(
+			(b) =>
+				b.seat_id === seatDef.id &&
+				b.status !== 'cancelled' &&
+				b.start_date <= oldEndDate &&
+				b.end_date >= oldStartDate &&
+				shiftsOverlap(oldShift, b.shift)
+		);
+		if (overlap) {
+			adminError = `Desk ${seatDef.id} already has an overlapping booking between ${oldStartDate} and ${oldEndDate}.`;
+			return;
+		}
 		const code = `SSH-${oldStartDate.slice(2, 4)}${oldStartDate.slice(5, 7)}-${Math.floor(1000 + Math.random() * 9000)}`;
 		const rec: BookingRecord = {
 			booking_code: code,
@@ -804,6 +840,50 @@
 		return `https://wa.me/${b.member_phone}?text=${encodeURIComponent(text)}`;
 	}
 
+	function claimSpaInvite(user: UserRecord): string {
+		if (!activeInviteToken) return '';
+		const inv = invites.find((i) => i.token === activeInviteToken && i.status === 'pending');
+		if (!inv) {
+			activeInviteToken = '';
+			return 'This seat invite link is no longer active.';
+		}
+		const overlap = bookings.some(
+			(b) =>
+				b.seat_id === inv.seat_id &&
+				b.status !== 'cancelled' &&
+				b.start_date <= inv.end_date &&
+				b.end_date >= inv.start_date &&
+				shiftsOverlap(inv.shift, b.shift)
+		);
+		if (overlap) {
+			activeInviteToken = '';
+			return `Desk ${inv.seat_id} was already booked by someone else.`;
+		}
+		const code = `SSH-${inv.start_date.slice(2, 4)}${inv.start_date.slice(5, 7)}-${Math.floor(1000 + Math.random() * 9000)}`;
+		persistBookings([
+			{
+				booking_code: code,
+				member_name: user.name,
+				member_phone: user.phone,
+				seat_id: inv.seat_id,
+				zone_label: inv.zone_label,
+				shift: inv.shift,
+				plan_type: inv.plan_type,
+				start_date: inv.start_date,
+				end_date: inv.end_date,
+				amount_inr: inv.amount_inr,
+				status: 'confirmed',
+				created_at: new Date().toISOString()
+			},
+			...bookings
+		]);
+		persistInvites(
+			invites.map((i) => (i.token === inv.token ? { ...i, status: 'claimed', booking_code: code } : i))
+		);
+		activeInviteToken = '';
+		return '';
+	}
+
 	function handleUserAuth(e: SubmitEvent) {
 		e.preventDefault();
 		userError = '';
@@ -844,7 +924,12 @@
 			memberName = created.name;
 			memberPhone = created.phone;
 			localStorage.setItem(LS_SESSION, created.phone);
-			userSuccess = 'Account created!';
+			const invErr = claimSpaInvite(created);
+			if (invErr) {
+				userError = `Account created, but invite could not be claimed: ${invErr}`;
+			} else {
+				userSuccess = 'Account created!';
+			}
 		} else {
 			const found = users.find((u) => u.phone === pCheck.normalized && u.password === uPassword);
 			if (!found) {
@@ -857,6 +942,9 @@
 			localStorage.setItem(LS_SESSION, found.phone);
 			if (found.role === 'admin') {
 				go('admin');
+			} else {
+				const invErr = claimSpaInvite(found);
+				if (invErr) userError = `Signed in, but invite could not be claimed: ${invErr}`;
 			}
 		}
 	}
@@ -1300,8 +1388,6 @@
 	</header>
 
 	<main class="flex-1">
-		<TinyWalkers />
-		<TinyPuppy />
 		{#key route}
 			<div in:fly={{ y: 10, duration: 220, delay: 20 }}>
 				{#if route === 'home'}
@@ -1927,7 +2013,7 @@
 														{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
 													</select>
 												</div>
-												<label class="block text-[11px] font-bold">Start Date (past allowed)<input type="date" required bind:value={oldStartDate} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
+												<label class="block text-[11px] font-bold">Start Date (past allowed)<input type="date" required bind:value={oldStartDate} onchange={() => { const d = oldPlan === 'daily' ? 1 : oldPlan === 'weekly' ? 7 : 30; if (oldStartDate) oldEndDate = addDaysIso(oldStartDate, d); }} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
 												<label class="block text-[11px] font-bold">Valid Until<input type="date" required bind:value={oldEndDate} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
 												<input type="number" min="0" bind:value={oldAmount} placeholder="Amount Paid ₹" class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold" />
 												<input type="text" bind:value={oldNotes} placeholder="Notes" class="th-input rounded-xl border px-3 py-2 text-xs" />

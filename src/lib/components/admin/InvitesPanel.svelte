@@ -70,6 +70,9 @@
 	let oldAmount = $state(String(calculatePrice('fullday', 'monthly')));
 	let oldNotes = $state('Ongoing member');
 	let oldSendPass = $state(true);
+	let oldPaymentStatus = $state<'paid' | 'pending' | 'partial'>('paid');
+	let oldPaymentMode = $state<'cash' | 'upi' | 'online' | 'other'>('cash');
+	let oldReceiptNo = $state('');
 
 	let filteredSeats = $derived(
 		zoneFilter === 'all' ? SEATS : SEATS.filter((s) => s.zone === zoneFilter)
@@ -170,14 +173,23 @@
 	}
 
 	async function revokeInvite(token: string) {
-		const res = await fetch('/api/admin/invites', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ action: 'revoke_invite', token })
-		});
-		if (res.ok) {
+		errorMsg = '';
+		successMsg = '';
+		try {
+			const res = await fetch('/api/admin/invites', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'revoke_invite', token })
+			});
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				errorMsg = payload.error || `Could not revoke invite ${token}.`;
+				return;
+			}
 			successMsg = `Revoked invite ${token}.`;
 			await loadInvites();
+		} catch {
+			errorMsg = 'Network error revoking invite.';
 		}
 	}
 
@@ -213,7 +225,10 @@
 					endDate: oldEndDate,
 					amountInr: Number(oldAmount),
 					notes: oldNotes.trim(),
-					sendPassNow: oldSendPass
+					sendPassNow: oldSendPass,
+					paymentStatus: oldPaymentStatus,
+					paymentMode: oldPaymentMode,
+					receiptNo: oldReceiptNo.trim()
 				})
 			});
 			const payload = await res.json();
@@ -582,7 +597,16 @@
 
 				<label class="block">
 					<span class="mb-1 block text-xs font-bold">Start Date (Past dates allowed) *</span>
-					<input type="date" required bind:value={oldStartDate} class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold" />
+					<input
+						type="date"
+						required
+						bind:value={oldStartDate}
+						onchange={() => {
+							const days = oldPlan === 'daily' ? 1 : oldPlan === 'weekly' ? 7 : 30;
+							if (oldStartDate) oldEndDate = addDaysIso(oldStartDate, days);
+						}}
+						class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold"
+					/>
 				</label>
 
 				<label class="block">
@@ -598,6 +622,34 @@
 				<label class="block">
 					<span class="mb-1 block text-xs font-bold">Notes</span>
 					<input type="text" bind:value={oldNotes} placeholder="e.g. Paid cash · Renewed from Nov" class="th-input w-full rounded-xl border px-3 py-2 text-xs" />
+				</label>
+
+				<label class="block">
+					<span class="mb-1 block text-xs font-bold">Payment Status &amp; Mode</span>
+					<div class="flex gap-2">
+						<select bind:value={oldPaymentStatus} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
+							<option value="paid">Paid</option>
+							<option value="pending">Pending</option>
+							<option value="partial">Partial</option>
+						</select>
+						<select bind:value={oldPaymentMode} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
+							<option value="cash">Cash</option>
+							<option value="upi">UPI</option>
+							<option value="online">Online</option>
+							<option value="other">Other</option>
+						</select>
+					</div>
+				</label>
+
+				<label class="block">
+					<span class="mb-1 block text-xs font-bold">Receipt No (Optional)</span>
+					<input
+						type="text"
+						maxlength={60}
+						bind:value={oldReceiptNo}
+						placeholder="e.g. RCPT-2026-0142"
+						class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs"
+					/>
 				</label>
 
 				<div class="flex flex-col justify-between gap-3 md:col-span-2 sm:flex-row sm:items-center">

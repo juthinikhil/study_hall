@@ -1,13 +1,13 @@
 const OLLAMA_URL = process.env.OLLAMA_URL || 'http://127.0.0.1:11434/api/chat';
-const LOCAL_MODEL = process.env.LOCAL_AI_MODEL || 'qwen3:4b-instruct-16k';
+const LOCAL_MODEL = process.env.LOCAL_AI_MODEL || 'qwen3.5:4b';
 
 const SYSTEM_PROMPT = `You are the Study Hall Booking Assistant running locally on the Ubuntu server.
 Keep answers concise (3-5 bullet points), clear, and actionable.
 Facts about Study Hall Booking:
-- 135 Study Desks (PAX-135, 33'-9" x 50'-6") across Wing A (Left Window), Pod B (Quiet North), Wing C (Right Window), Pod D (Focus South), and Zone E (Front Study Row).
+- 135 Study Desks (PAX-135, 33'-9" x 50'-6") across Wing A (Left Window, 22 desks), Pod B (Quiet North, 36 desks), Wing C (Right Window, 20 desks), and Pod D (Focus South, 57 desks).
 - Shifts: Morning (06:00 AM - 02:00 PM, ₹60/day, ₹800/mo), Evening (02:00 PM - 10:00 PM, ₹60/day, ₹800/mo), Full Day (06:00 AM - 10:00 PM, ₹100/day, ₹1400/mo), 24x7 Owl Pass (₹140/day, ₹1800/mo).
 - Booking (/book): Pick date, shift, plan, tap any green/amber desk (#1-#135), enter Name + valid 10-digit WhatsApp number -> receives Digital Barcode Entry Pass PNG on WhatsApp & SMS alert.
-- User Portal (/user or /signup): Register or sign in with 10-digit mobile + strong password (8+ chars, uppercase, lowercase, number) to view/download all passes.
+- User Portal (/ or /user or /signup): Register or sign in with 10-digit mobile + strong password (8+ chars, uppercase, lowercase, number) to view/download all passes.
 - Admin Console (/admin): Link WhatsApp in 30 seconds by entering the hall's 10-digit WhatsApp number and clicking "Get 8-Digit Pairing Code" or "Link via QR Code" -> scan in WhatsApp > Linked Devices. Supports Fast2SMS, Twilio, MSG91, or Webhook for SMS.`;
 
 export async function askLocalGuide(
@@ -25,7 +25,7 @@ export async function askLocalGuide(
 
 	try {
 		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), 12_000);
+		const timeout = setTimeout(() => controller.abort(), 25_000);
 
 		const res = await fetch(OLLAMA_URL, {
 			method: 'POST',
@@ -34,6 +34,7 @@ export async function askLocalGuide(
 			body: JSON.stringify({
 				model: LOCAL_MODEL,
 				stream: false,
+				think: false,
 				options: { temperature: 0.2, num_predict: 260 },
 				messages: [
 					{ role: 'system', content: SYSTEM_PROMPT },

@@ -328,8 +328,16 @@
 						EAST WINDOW WING
 					</text>
 
-					<!-- Central Aisle Pill (Theme-Aware) -->
-					<rect x="240" y="390" width="400" height="50" rx="25" style="fill: var(--th-surface-muted); stroke: var(--th-border);" stroke-width="1.2" />
+					<!-- Central Aisle Pill (Theme & Lighting Aware) -->
+					<rect
+						x="240"
+						y="390"
+						width="400"
+						height="50"
+						rx="25"
+						style="fill: {lightingMode === 'night' ? '#1E293B' : 'var(--th-surface-muted)'}; stroke: {lightingMode === 'night' ? '#334155' : 'var(--th-border)'};"
+						stroke-width="1.2"
+					/>
 					<text x="440" y="412" text-anchor="middle" font-size="14" font-weight="700" style="fill: {lightingMode === 'night' ? '#F8FAFC' : 'var(--th-ink)'};">
 						Study Hall · 33'-9" × 50'-6"
 					</text>
@@ -413,7 +421,7 @@
 									height={seat.h + 6}
 									rx="9"
 									fill="none"
-									stroke="#C86D3B"
+									stroke="#EA580C"
 									class="seat-pulse-ring"
 								/>
 							{/if}
@@ -639,7 +647,7 @@
 					disabled={isClosed}
 					onclick={() => onSelect?.(seat)}
 					class="group flex flex-col items-center justify-between rounded-2xl border p-2.5 text-left transition-all duration-200 {isSelected
-						? 'scale-105 border-2 border-[#C86D3B] bg-[#0F1F1C] text-white shadow-lg ring-4 ring-[#C86D3B]/20'
+						? 'scale-105 border-2 border-[#EA580C] bg-[#09090B] text-white shadow-lg ring-4 ring-[#EA580C]/20'
 						: isClosed
 							? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-500'
 							: seat.state === 'partial'

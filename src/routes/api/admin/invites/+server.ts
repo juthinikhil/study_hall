@@ -10,7 +10,7 @@ import {
 	type ShiftId
 } from '#lib/data/floorplan';
 import { getUserFromCookies, hashPassword } from '#lib/server/auth';
-import { db, getSettingsMap } from '#lib/server/db';
+import { db, getSettingsMap, logAudit } from '#lib/server/db';
 import { dispatchBookingNotifications, sendSmsAlert } from '#lib/server/messaging';
 import { validateName, validatePhone, validateStartDate } from '#lib/validation';
 
@@ -23,7 +23,11 @@ function requireAdmin(cookies: Parameters<RequestHandler>[0]['cookies']) {
 export const GET: RequestHandler = async ({ url, cookies }) => {
 	const token = url.searchParams.get('token')?.trim().toUpperCase();
 	if (token) {
-		const invite = db.prepare('SELECT * FROM seat_invites WHERE token = ?').get(token) as
+		const invite = db
+			.prepare(
+				'SELECT token, seat_id, shift, plan_type, start_date, end_date, amount_inr, invitee_name, status, booking_code FROM seat_invites WHERE token = ?'
+			)
+			.get(token) as
 			| {
 					token: string;
 					seat_id: string;
@@ -33,8 +37,6 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 					end_date: string;
 					amount_inr: number;
 					invitee_name: string;
-					invitee_phone: string;
-					notes: string;
 					status: string;
 					booking_code: string;
 			  }
@@ -130,11 +132,35 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 			);
 		}
 
+		const pendingInvites = db
+			.prepare(
+				`SELECT shift FROM seat_invites
+         WHERE status = 'pending' AND seat_id = ? AND start_date <= ? AND end_date >= ?`
+			)
+			.all(seatId, endDate, startDate) as Array<{ shift: ShiftId }>;
+
+		if (pendingInvites.some((i) => shiftsOverlap(shift, i.shift))) {
+			return json(
+				{
+					error: `Desk ${seatId} already has a pending invite between ${startDate} and ${endDate}.`
+				},
+				{ status: 409 }
+			);
+		}
+
 		const token = `INV-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 		db.prepare(
 			`INSERT INTO seat_invites (token, seat_id, shift, plan_type, start_date, end_date, amount_inr, invitee_name, invitee_phone, notes, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
 		).run(token, seatId, shift, planType, startDate, endDate, amountInr, inviteeName, inviteePhone, notes);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'create_invite',
+			targetType: 'invite',
+			targetId: token,
+			detail: `${seatId} · ${shift} · ${startDate} → ${endDate}`
+		});
 
 		const inviteUrl = `${url.origin}/?invite=${token}`;
 		const hallName = settings.hall_name || 'Study Hall Booking';
@@ -171,6 +197,13 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 		db.prepare("UPDATE seat_invites SET status = 'revoked' WHERE token = ? AND status = 'pending'").run(
 			token
 		);
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'revoke_invite',
+			targetType: 'invite',
+			targetId: token
+		});
 		return json({ ok: true });
 	}
 
@@ -213,6 +246,16 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 		const notes = String(body.notes || 'Ongoing member').trim().slice(0, 200);
 		const sendPassNow = Boolean(body.sendPassNow);
 
+		const paymentStatus = String(body.paymentStatus || 'paid');
+		if (!['paid', 'pending', 'partial'].includes(paymentStatus)) {
+			return json({ error: 'Invalid payment status.' }, { status: 400 });
+		}
+		const paymentMode = String(body.paymentMode || 'cash');
+		if (!['cash', 'upi', 'online', 'other'].includes(paymentMode)) {
+			return json({ error: 'Invalid payment mode.' }, { status: 400 });
+		}
+		const receiptNo = String(body.receiptNo || '').trim().slice(0, 60);
+
 		let userId: number | null = null;
 		const existingUser = db
 			.prepare('SELECT id FROM users WHERE phone = ?')
@@ -228,11 +271,7 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 			userId = Number(info.lastInsertRowid);
 		}
 
-		const bookingCode = `SSH-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-${crypto.randomInt(
-			1000,
-			9999
-		)}`;
-
+		let bookingCode = '';
 		try {
 			db.exec('BEGIN IMMEDIATE');
 			const overlapping = db
@@ -252,9 +291,27 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 				);
 			}
 
+			for (let attempt = 0; attempt < 10; attempt++) {
+				const candidate = `SSH-${startDate.slice(2, 4)}${startDate.slice(5, 7)}-${crypto.randomInt(
+					1000,
+					9999
+				)}`;
+				const taken = db
+					.prepare('SELECT 1 FROM bookings WHERE booking_code = ?')
+					.get(candidate);
+				if (!taken) {
+					bookingCode = candidate;
+					break;
+				}
+			}
+			if (!bookingCode) {
+				db.exec('ROLLBACK');
+				return json({ error: 'Could not allocate unique booking code. Please retry.' }, { status: 500 });
+			}
+
 			db.prepare(
-				`INSERT INTO bookings (booking_code, user_id, member_name, member_phone, seat_id, shift, plan_type, start_date, end_date, amount_inr, status, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?)`
+				`INSERT INTO bookings (booking_code, user_id, member_name, member_phone, seat_id, shift, plan_type, start_date, end_date, amount_inr, status, notes, payment_status, payment_mode, receipt_no)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?)`
 			).run(
 				bookingCode,
 				userId,
@@ -266,7 +323,10 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 				startDate,
 				endDate,
 				amountInr,
-				notes
+				notes,
+				paymentStatus,
+				paymentMode,
+				receiptNo
 			);
 			db.exec('COMMIT');
 		} catch (err) {
@@ -278,6 +338,15 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 			console.error('[invites] onboard_existing error:', err);
 			return json({ error: 'Could not save ongoing member booking.' }, { status: 500 });
 		}
+
+		logAudit({
+			adminId: admin.id,
+			adminName: admin.name,
+			action: 'onboard_existing',
+			targetType: 'booking',
+			targetId: bookingCode,
+			detail: `${seatId} · ${shift} · ${paymentStatus} · ${nameCheck.cleaned}`
+		});
 
 		let notifications: {
 			whatsappStatus: string;
