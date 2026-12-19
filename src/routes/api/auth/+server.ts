@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { SEATS, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
-import { isThemeId } from '#lib/data/themes';
+import { SEATS, resolveShifts, shiftsOverlap, type ShiftId } from '#lib/data/floorplan';
+import { DEFAULT_THEME, THEME_PROFILES, isThemeId } from '#lib/data/themes';
 import {
 	clearSession,
 	createSession,
@@ -169,9 +169,21 @@ async function claimSeatInvite(
 }
 
 export const GET: RequestHandler = async ({ cookies }) => {
+	const settings = getSettingsMap();
 	return json({
 		user: getUserFromCookies(cookies),
-		hasAdmin: hasAdminAccount()
+		hasAdmin: hasAdminAccount(),
+		hallName: settings.hall_name || 'Study Hall Booking',
+		hallAddress: settings.hall_address || 'Main Road · 33\'-9" × 50\'-6" (135 Seats)',
+		hallTagline: settings.hall_tagline || 'Quiet Focus · 135 Study Desks · Barcode Entry',
+		theme: isThemeId(settings.color_profile) ? settings.color_profile : DEFAULT_THEME,
+		banner: {
+			enabled: settings.banner_enabled === 'true',
+			text: settings.banner_text || ''
+		},
+		bookingsPaused: settings.bookings_paused === 'true',
+		shifts: resolveShifts(settings.rates_json),
+		themeProfiles: THEME_PROFILES
 	});
 };
 
@@ -216,7 +228,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 		if (!user || !verifyPassword(password, user.password_hash)) {
 			return json({ error: 'Invalid phone number or password.' }, { status: 401 });
 		}
-		createSession(user.id, cookies);
+		const token = createSession(user.id, cookies);
 		const inviteToken = String(body.inviteToken || '').trim();
 		let claimed: Awaited<ReturnType<typeof claimSeatInvite>> = {};
 		if (inviteToken && user.role !== 'admin') {
@@ -227,6 +239,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 			});
 		}
 		return json({
+			token,
 			user: {
 				id: user.id,
 				name: user.name,
@@ -283,7 +296,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 			}
 			throw err;
 		}
-		createSession(userId, cookies);
+		const token = createSession(userId, cookies);
 
 		const inviteToken = String(body.inviteToken || '').trim();
 		let claimed: Awaited<ReturnType<typeof claimSeatInvite>> = {};
@@ -301,6 +314,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 
 		return json(
 			{
+				token,
 				user: {
 					id: userId,
 					name: nameCheck.cleaned,
@@ -383,7 +397,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 		if (isThemeId(body.colorProfile)) {
 			setSetting('color_profile', body.colorProfile);
 		}
-		createSession(adminId, cookies);
+		const token = createSession(adminId, cookies);
 		logAudit({
 			adminId,
 			adminName: nameCheck.cleaned,
@@ -400,6 +414,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 
 		return json(
 			{
+				token,
 				user: {
 					id: adminId,
 					name: nameCheck.cleaned,
@@ -479,7 +494,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 		);
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existingAdmin.id);
 		setSetting('admin_phone', phoneCheck.normalized);
-		createSession(existingAdmin.id, cookies);
+		const token = createSession(existingAdmin.id, cookies);
 		logAudit({
 			adminId: existingAdmin.id,
 			adminName: nameCheck.cleaned,
@@ -495,6 +510,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 		}
 
 		return json({
+			token,
 			user: {
 				id: existingAdmin.id,
 				name: nameCheck.cleaned,
@@ -571,7 +587,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 			adminRow.id
 		);
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').run(adminRow.id);
-		createSession(adminRow.id, cookies);
+		const token = createSession(adminRow.id, cookies);
 		logAudit({
 			adminId: adminRow.id,
 			adminName: adminRow.name,
@@ -583,6 +599,7 @@ export const POST: RequestHandler = async ({ request, cookies, getClientAddress 
 
 		return json({
 			ok: true,
+			token,
 			user: {
 				id: adminRow.id,
 				name: adminRow.name,

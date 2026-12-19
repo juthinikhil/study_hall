@@ -1,9 +1,17 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { fly, scale, slide } from 'svelte/transition';
-	import QRCode from 'qrcode';
 	import CameraScanner from '../src/lib/components/CameraScanner.svelte';
 	import FloorPlan, { type SeatLive } from '../src/lib/components/FloorPlan.svelte';
+	import LocalAiGuide from '../src/lib/components/LocalAiGuide.svelte';
+	import AdminPasswordReset from '../src/lib/components/admin/AdminPasswordReset.svelte';
+	import ExpiryPanel from '../src/lib/components/admin/ExpiryPanel.svelte';
+	import InvitesPanel from '../src/lib/components/admin/InvitesPanel.svelte';
+	import LogbookPanel from '../src/lib/components/admin/LogbookPanel.svelte';
+	import MembersPanel from '../src/lib/components/admin/MembersPanel.svelte';
+	import OpsPanel from '../src/lib/components/admin/OpsPanel.svelte';
+	import RatesPanel from '../src/lib/components/admin/RatesPanel.svelte';
+	import WebsitePanel from '../src/lib/components/admin/WebsitePanel.svelte';
 	import {
 		PLANS,
 		SEATS,
@@ -12,37 +20,29 @@
 		addDaysIso,
 		calculatePrice,
 		formatDisplayPhone,
-		resolveShifts,
-		shiftsOverlap,
 		type PlanType,
 		type ShiftId,
 		type ShiftOption
 	} from '../src/lib/data/floorplan';
-	import { DEFAULT_THEME, THEME_PROFILES, isThemeId, type ThemeId } from '../src/lib/data/themes';
+	import { DEFAULT_THEME, THEME_PROFILES, type ThemeId, type ThemeProfile } from '../src/lib/data/themes';
 	import { extractBookingCode } from '../src/lib/scanner/parse';
-	import {
-		validateName,
-		validatePassword,
-		validatePhone,
-		validateStartDate
-	} from '../src/lib/validation';
+	import { validateName, validatePassword, validatePhone, validateStartDate } from '../src/lib/validation';
+	import { apiUrl, getApiBase, getAuthToken, setApiBase, setAuthToken } from './api';
 	import {
 		AlertCircle,
 		ArrowRight,
+		ArrowRightLeft,
 		BellRing,
 		BookOpen,
 		BookOpenCheck,
-		Building2,
 		Check,
 		CheckCircle2,
 		Clock,
 		Copy,
+		Database,
 		Download,
-		Edit3,
 		ExternalLink,
-		Globe,
 		IndianRupee,
-		KeyRound,
 		LayoutGrid,
 		Link2,
 		Lock,
@@ -52,1305 +52,1010 @@
 		MessageSquare,
 		Palette,
 		PauseCircle,
+		PhoneCall,
 		QrCode,
-		RotateCcw,
-		Save,
+		RefreshCw,
 		ScanBarcode,
-		Search,
 		Send,
+		Server,
+		Settings,
 		ShieldCheck,
 		Smartphone,
 		Sparkles,
-		Sun,
 		Ticket,
+		Trash2,
+		Unlink,
 		UserCheck,
 		UserPlus,
 		Users,
-		X,
-		Zap
+		X
 	} from '@lucide/svelte';
 
 	type RouteTab = 'home' | 'book' | 'user' | 'admin';
-	type AdminTab = 'invites' | 'bookings' | 'members' | 'logbook' | 'rates' | 'website' | 'alerts' | 'logs';
+	type AdminTab =
+		| 'invites'
+		| 'wiring'
+		| 'bookings'
+		| 'members'
+		| 'logbook'
+		| 'broadcast'
+		| 'rates'
+		| 'website'
+		| 'alerts'
+		| 'system'
+		| 'logs';
 
-	interface SeatInviteRecord {
-		token: string;
-		seat_id: string;
-		zone_label: string;
-		shift: ShiftId;
-		plan_type: PlanType;
-		start_date: string;
-		end_date: string;
-		amount_inr: number;
-		invitee_name: string;
-		invitee_phone: string;
-		status: 'pending' | 'claimed' | 'revoked';
-		booking_code?: string;
-	}
-
-	interface BookingRecord {
-		booking_code: string;
-		member_name: string;
-		member_phone: string;
-		seat_id: string;
-		zone_label: string;
-		shift: ShiftId;
-		plan_type: PlanType;
-		start_date: string;
-		end_date: string;
-		amount_inr: number;
-		status: 'confirmed' | 'checked_in' | 'cancelled';
-		checked_in_at?: string;
-		expiry_alert_sent_at?: string;
-		created_at: string;
-	}
-
-	interface UserRecord {
+	interface AuthUser {
+		id: number;
 		name: string;
 		phone: string;
 		email: string;
-		notes?: string;
-		password: string;
 		role: 'member' | 'admin';
-		created_at?: string;
+		whatsapp_verified?: number;
 	}
-
-	interface OutboxLog {
-		time: string;
-		channel: 'whatsapp' | 'sms';
-		recipient: string;
-		summary: string;
-		status: 'ready' | 'sent';
-	}
-
-	interface SiteSettings {
-		hallName: string;
-		hallTagline: string;
-		hallAddress: string;
-		colorProfile: ThemeId;
-		bannerEnabled: boolean;
-		bannerText: string;
-		bookingsPaused: boolean;
-		ratesJson: string;
-		expiryAlertDays: number;
-	}
-
-	const LS_BOOKINGS = 'shb_bookings_v2';
-	const LS_USERS = 'shb_users_v2';
-	const LS_SESSION = 'shb_session_v2';
-	const LS_ADMIN_PHONE = 'shb_admin_phone_v2';
-	const LS_LOGS = 'shb_logs_v2';
-	const LS_SETTINGS = 'shb_settings_v2';
-
-	const DEFAULT_SITE: SiteSettings = {
-		hallName: 'Study Hall Booking',
-		hallTagline: '135 Study Desks · 33\'-9" × 50\'-6" · Barcode Entry',
-		hallAddress: 'Main Road, Floor 1 · 33\'-9" × 50\'-6" (135 Seats)',
-		colorProfile: DEFAULT_THEME,
-		bannerEnabled: false,
-		bannerText: '',
-		bookingsPaused: false,
-		ratesJson: '',
-		expiryAlertDays: 1
-	};
 
 	function todayIso(): string {
 		return new Date().toISOString().slice(0, 10);
 	}
 
-	function seedBookings(): BookingRecord[] {
-		const today = todayIso();
-		const samples: Array<{ seat: string; name: string; phone: string; shift: ShiftId; plan: PlanType }> = [
-			{ seat: 'S-002', name: 'Aarav Sharma', phone: '919800000001', shift: 'fullday', plan: 'monthly' },
-			{ seat: 'S-005', name: 'Priya Reddy', phone: '919800000002', shift: 'morning', plan: 'monthly' },
-			{ seat: 'S-012', name: 'Karthik Rao', phone: '919800000003', shift: '24x7', plan: 'monthly' },
-			{ seat: 'S-018', name: 'Sneha Verma', phone: '919800000004', shift: 'fullday', plan: 'weekly' },
-			{ seat: 'S-025', name: 'Rohan Nair', phone: '919800000005', shift: 'evening', plan: 'monthly' },
-			{ seat: 'S-037', name: 'Ananya Iyer', phone: '919800000006', shift: 'fullday', plan: 'monthly' },
-			{ seat: 'S-048', name: 'Vikram Patel', phone: '919800000007', shift: 'morning', plan: 'monthly' },
-			{ seat: 'S-058', name: 'Divya Menon', phone: '919800000008', shift: '24x7', plan: 'monthly' },
-			{ seat: 'S-071', name: 'Siddharth Joshi', phone: '919800000009', shift: 'fullday', plan: 'monthly' },
-			{ seat: 'S-088', name: 'Meera Kulkarni', phone: '919800000010', shift: 'fullday', plan: 'daily' },
-			{ seat: 'S-106', name: 'Aditya Deshmukh', phone: '919800000011', shift: 'morning', plan: 'weekly' },
-			{ seat: 'S-114', name: 'Neha Choudhary', phone: '919800000012', shift: '24x7', plan: 'monthly' },
-			{ seat: 'S-126', name: 'Harsha Vardhan', phone: '919800000013', shift: 'evening', plan: 'daily' },
-			{ seat: 'S-130', name: 'Pooja Bhat', phone: '919800000014', shift: 'fullday', plan: 'monthly' }
-		];
-		return samples.map((s, idx) => {
-			const days = s.plan === 'daily' ? 1 : s.plan === 'weekly' ? 7 : 30;
-			const seatDef = SEATS.find((x) => x.id === s.seat);
-			return {
-				booking_code: `SSH-${today.slice(2, 4)}${today.slice(5, 7)}-${1010 + idx}`,
-				member_name: s.name,
-				member_phone: s.phone,
-				seat_id: s.seat,
-				zone_label: seatDef?.zoneLabel ?? 'Main Hall',
-				shift: s.shift,
-				plan_type: s.plan,
-				start_date: today,
-				end_date: addDaysIso(today, days),
-				amount_inr: calculatePrice(s.shift, s.plan),
-				status: 'confirmed',
-				created_at: new Date().toISOString()
-			};
-		});
-	}
-
-	function loadJson<T>(key: string, fallback: T): T {
-		try {
-			const raw = localStorage.getItem(key);
-			return raw ? (JSON.parse(raw) as T) : fallback;
-		} catch {
-			return fallback;
-		}
-	}
-
-	let route = $state<RouteTab>('home');
+	// Global Live Server State
+	let apiBase = $state(getApiBase());
+	let apiBaseDraft = $state(getApiBase());
+	let serverOnline = $state<'checking' | 'online' | 'offline'>('checking');
+	let serverError = $state('');
 	let mobileMenuOpen = $state(false);
-	let nowHour = $state(new Date().getHours());
-	let nowMinute = $state(new Date().getMinutes());
-	let ambienceOverride = $state<'auto' | 'night' | 'theme'>('auto');
+	let route = $state<RouteTab>('home');
 
-	let bookings = $state<BookingRecord[]>([]);
-	let users = $state<UserRecord[]>([]);
-	let currentUser = $state<UserRecord | null>(null);
-	let adminPhone = $state('');
-	let logs = $state<OutboxLog[]>([]);
-	let site = $state<SiteSettings>({ ...DEFAULT_SITE });
+	// Public Config from GET /api/auth
+	let hasAdmin = $state(true);
+	let user = $state<AuthUser | null>(null);
+	let hallName = $state('Study Hall Booking');
+	let hallTagline = $state('Quiet Focus · 135 Study Desks · Barcode Entry');
+	let hallAddress = $state('Main Road · 33\'-9" × 50\'-6" (135 Seats)');
+	let activeTheme = $state<ThemeId>(DEFAULT_THEME);
+	let banner = $state({ enabled: false, text: '' });
+	let bookingsPaused = $state(false);
+	let shifts = $state<ShiftOption[]>(SHIFTS);
+	let themeProfiles = $state<ThemeProfile[]>(THEME_PROFILES);
 
-	// Shared Booking Filters
-	let selectedDate = $state(todayIso());
-	let selectedShift = $state<ShiftId>('fullday');
-	let selectedPlan = $state<PlanType>('monthly');
-	let selectedSeat = $state<SeatLive | null>(null);
+	// Invite Token from ?invite=
+	let invite = $state<any>(null);
 
-	// Checkout Form
-	let memberName = $state('');
-	let memberPhone = $state('');
-	let createAccount = $state(false);
-	let accountPassword = $state('');
-	let bookingError = $state('');
-	let confirmedBooking = $state<BookingRecord | null>(null);
-	let confirmedQrUrl = $state('');
-	let copiedCode = $state(false);
+	// Initial Admin Setup (only when !hasAdmin)
+	let setupHallName = $state('Swaroop Study Hall');
+	let setupHallTagline = $state('Quiet Focus · 135 Study Desks · Barcode Entry');
+	let setupHallAddress = $state('Main Road · 135 Dedicated Desks');
+	let setupTheme = $state<ThemeId>(DEFAULT_THEME);
+	let setupName = $state('Hall Owner');
+	let setupPhone = $state('');
+	let setupPassword = $state('');
+	let setupConfirm = $state('');
+	let setupLoading = $state(false);
+	let setupError = $state('');
 
-	// User Portal Form
-	let userMode = $state<'signup' | 'login'>('signup');
+	// Member Sign Up / Login State
+	let authMode = $state<'signup' | 'login'>('signup');
 	let uName = $state('');
 	let uPhone = $state('');
 	let uEmail = $state('');
 	let uPassword = $state('');
 	let uConfirm = $state('');
-	let userError = $state('');
-	let userSuccess = $state('');
+	let uLoading = $state(false);
+	let uError = $state('');
+	let uSuccess = $state('');
+	let claimedBooking = $state<any>(null);
+	let myBookings = $state<any[]>([]);
+	let renewingCode = $state('');
+	let renewToast = $state<Record<string, { ok: boolean; msg: string }>>({});
 
-	// Admin Auth + Forgot Password OTP
+	// Live Booking Map State (#book)
+	let selectedDate = $state(todayIso());
+	let selectedShift = $state<ShiftId>('fullday');
+	let selectedPlan = $state<PlanType>('monthly');
+	let seats = $state<SeatLive[]>(SEATS.map((s) => ({ ...s, state: 'available', bookedShifts: [] })));
+	let availableCount = $state(SEATS.length);
+	let loadingSeats = $state(false);
+	let selectedSeat = $state<SeatLive | null>(null);
+	let memberName = $state('');
+	let memberPhone = $state('');
+	let paymentMode = $state<'upi' | 'cash' | 'online'>('upi');
+	let submittingBooking = $state(false);
+	let bookingError = $state('');
+	let confirmedResult = $state<any>(null);
+	let copiedCode = $state(false);
+
+	// Waitlist (#book)
+	let wlZone = $state('all');
+	let wlSeatId = $state('');
+	let wlShift = $state<ShiftId>('fullday');
+	let wlPlan = $state<PlanType>('monthly');
+	let wlStartDate = $state(todayIso());
+	let wlBusy = $state(false);
+	let wlMsg = $state('');
+	let wlError = $state('');
+	let myWaitlist = $state<any[]>([]);
+
+	// Admin Auth State (#admin when signed out)
 	let adminAuthTab = $state<'login' | 'forgot' | 'resignup'>('login');
-	let aName = $state('Study Hall Booking Admin');
-	let aPhone = $state('');
-	let aPassword = $state('');
-	let aConfirm = $state('');
-	let aLoginPhone = $state('');
-	let aLoginPassword = $state('');
-	let aCurPhone = $state('');
-	let aCurPassword = $state('');
-	let otpPhone = $state('');
-	let otpStep = $state<'request' | 'verify'>('request');
-	let otpCode = $state('');
-	let generatedOtpDemo = $state('');
-	let otpNewPw = $state('');
-	let otpConfirmPw = $state('');
-	let adminError = $state('');
-	let adminToast = $state('');
+	let loginPhone = $state('');
+	let loginPassword = $state('');
+	let resignupCurrentPhone = $state('');
+	let resignupCurrentPassword = $state('');
+	let resignupName = $state('Study Hall Booking Admin');
+	let resignupPhone = $state('');
+	let resignupPassword = $state('');
+	let resignupConfirm = $state('');
+	let adminAuthLoading = $state(false);
+	let adminAuthError = $state('');
 
-	// Admin Console Tabs & Sub-panel state
-	let adminTab = $state<AdminTab>('invites');
-	let invites = $state<SeatInviteRecord[]>([]);
-	let inviteSubTab = $state<'invite' | 'ongoing'>('invite');
-	let copiedUrlKey = $state('');
-	let invZoneFilter = $state('all');
-	let invSeatId = $state('S-001');
-	let invShift = $state<ShiftId>('fullday');
-	let invPlan = $state<PlanType>('monthly');
-	let invStartDate = $state(todayIso());
-	let invName = $state('');
-	let invPhone = $state('');
-	let lastSpaInvite = $state<{ url: string; waUrl: string; token: string; seatId: string } | null>(null);
-	let activeInviteToken = $state('');
-	let oldName = $state('');
-	let oldPhone = $state('');
-	let oldSeatId = $state('S-001');
-	let oldShift = $state<ShiftId>('fullday');
-	let oldPlan = $state<PlanType>('monthly');
-	let oldStartDate = $state(todayIso());
-	let oldEndDate = $state(addDaysIso(todayIso(), 30));
-	let oldAmount = $state(String(calculatePrice('fullday', 'monthly')));
-	let oldNotes = $state('Ongoing member');
+	// Admin Dashboard State
+	let activeTab = $state<AdminTab>('wiring');
+	let loadingDashboard = $state(false);
+	let settings = $state<Record<string, string>>({});
+	let expiringBookings = $state<any[]>([]);
+	let waStatus = $state<{
+		state: string;
+		qrDataUrl: string | null;
+		pairingCode: string | null;
+		connectedPhone: string | null;
+		connectedName: string | null;
+		lastError: string | null;
+	}>({
+		state: 'disconnected',
+		qrDataUrl: null,
+		pairingCode: null,
+		connectedPhone: null,
+		connectedName: null,
+		lastError: null
+	});
+	let bookings = $state<any[]>([]);
+	let logs = $state<any[]>([]);
+	let stats = $state({
+		totalSeats: 135,
+		occupiedToday: 0,
+		availableToday: 135,
+		totalRevenueInr: 0,
+		pendingDuesInr: 0,
+		pendingDuesCount: 0,
+		waitlistCount: 0,
+		expiringSoonCount: 0,
+		totalMembersCount: 0
+	});
+	let waPairPhone = $state('');
+	let testPhone = $state('');
 	let scanCode = $state('');
 	let searchBooking = $state('');
+	let bookingFilter = $state<'all' | 'dues'>('all');
+	let actionToast = $state('');
+	let actionError = $state('');
+	let saving = $state(false);
+	let checkingIn = $state(false);
+	let sendingExpiry = $state(false);
 	let confirmingCancelCode = $state<string | null>(null);
+	let cancellingCode = $state<string | null>(null);
+	let transferTarget = $state<{ code: string; oldSeat: string; newSeat: string } | null>(null);
+	let renewTarget = $state<{ code: string; planType: PlanType } | null>(null);
+	let paymentEdit = $state<{ code: string; status: string; mode: string; receipt: string } | null>(null);
 
-	// Members Panel state
-	let memberQuery = $state('');
-	let showAddMember = $state(false);
-	let mName = $state('');
-	let mPhone = $state('');
-	let mEmail = $state('');
-	let mNotes = $state('');
-	let mPw = $state('');
-	let editingPhone = $state<string | null>(null);
-	let editMName = $state('');
-	let editMEmail = $state('');
-	let editMNotes = $state('');
+	let pollTimer: ReturnType<typeof setInterval> | null = null;
+	let seatTimer: ReturnType<typeof setInterval> | null = null;
 
-	// Logbook state
-	let logbookQ = $state('');
-	let logbookStatus = $state('all');
+	let isAdmin = $derived(user?.role === 'admin');
+	let computedPrice = $derived(calculatePrice(selectedShift, selectedPlan, shifts));
+	let computedDays = $derived(selectedPlan === 'daily' ? 1 : selectedPlan === 'weekly' ? 7 : 30);
+	let computedEndDate = $derived(addDaysIso(selectedDate, computedDays));
+	let occupancyPct = $derived(stats.totalSeats ? Math.round((stats.occupiedToday / stats.totalSeats) * 100) : 0);
+	let selectedSetupTheme = $derived(themeProfiles.find((t) => t.id === setupTheme) ?? themeProfiles[0]);
 
-	// Rate editor draft
-	type RateDraft = Record<ShiftId, { dailyInr: number; weeklyInr: number; monthlyInr: number }>;
-	function buildRateDraft(list: ShiftOption[]): RateDraft {
-		const map = {} as RateDraft;
-		for (const s of SHIFTS) {
-			const x = list.find((item) => item.id === s.id) ?? s;
-			map[s.id] = { dailyInr: x.dailyInr, weeklyInr: x.weeklyInr, monthlyInr: x.monthlyInr };
-		}
-		return map;
-	}
-	let rateDraft = $state<RateDraft>(buildRateDraft(SHIFTS));
+	let filteredBookings = $derived(
+		bookings.filter((b) => {
+			if (bookingFilter === 'dues') {
+				if (b.status === 'cancelled' || !['pending', 'partial'].includes(b.payment_status)) return false;
+			}
+			if (!searchBooking.trim()) return true;
+			return `${b.booking_code} ${b.member_name} ${b.member_phone} ${b.seat_id}`
+				.toLowerCase()
+				.includes(searchBooking.trim().toLowerCase());
+		})
+	);
 
-	let clockTimer: ReturnType<typeof setInterval> | null = null;
-
-	function syncHashToRoute() {
-		const h = (window.location.hash || '#home').replace(/^#/, '');
-		if (h.startsWith('book')) route = 'book';
-		else if (h.startsWith('user')) route = 'user';
-		else if (h.startsWith('admin')) route = 'admin';
-		else route = 'home';
+	function showToast(msg: string) {
+		actionToast = msg;
+		actionError = '';
+		setTimeout(() => {
+			if (actionToast === msg) actionToast = '';
+		}, 4500);
 	}
 
-	function go(target: RouteTab) {
-		route = target;
+	function go(tab: RouteTab) {
+		route = tab;
 		mobileMenuOpen = false;
-		window.location.hash = `#${target}`;
+		if (window.location.hash !== `#${tab}`) {
+			window.location.hash = `#${tab}`;
+		}
+		if (tab === 'book' && user) {
+			refreshAvailability();
+			loadMyWaitlist();
+		}
+		if (tab === 'admin' && isAdmin) {
+			loadDashboard();
+		}
+		if ((tab === 'home' || tab === 'user') && user && user.role !== 'admin') {
+			loadMyBookings();
+		}
 		window.scrollTo({ top: 0, behavior: 'smooth' });
 	}
 
-	onMount(() => {
-		const existingBookings = loadJson<BookingRecord[] | null>(LS_BOOKINGS, null);
-		if (existingBookings === null) {
-			bookings = seedBookings();
-			localStorage.setItem(LS_BOOKINGS, JSON.stringify(bookings));
+	function syncHash() {
+		const h = window.location.hash.replace('#', '').toLowerCase();
+		if (h === 'book' || h === 'user' || h === 'admin' || h === 'home') {
+			route = h as RouteTab;
 		} else {
-			bookings = existingBookings;
+			route = 'home';
 		}
-		users = loadJson<UserRecord[]>(LS_USERS, []);
-		const sessPhone = localStorage.getItem(LS_SESSION);
-		if (sessPhone) {
-			currentUser = users.find((u) => u.phone === sessPhone) ?? null;
-			if (currentUser) {
-				memberName = currentUser.name;
-				memberPhone = currentUser.phone;
-			}
-		}
-		adminPhone = localStorage.getItem(LS_ADMIN_PHONE) || '';
-		logs = loadJson<OutboxLog[]>(LS_LOGS, []);
-		invites = loadJson<SeatInviteRecord[]>('studyhall_spa_invites', []);
-		const urlInvite = new URLSearchParams(window.location.search).get('invite')?.trim().toUpperCase() || '';
-		if (urlInvite) {
-			const matchInv = invites.find((i) => i.token === urlInvite && i.status === 'pending');
-			if (matchInv) {
-				activeInviteToken = matchInv.token;
-				if (!uName && matchInv.invitee_name) uName = matchInv.invitee_name;
-				if (!uPhone && matchInv.invitee_phone) uPhone = matchInv.invitee_phone;
-			}
-		}
-		const savedSite = loadJson<Partial<SiteSettings>>(LS_SETTINGS, {});
-		site = { ...DEFAULT_SITE, ...savedSite };
-		if (!isThemeId(site.colorProfile)) site.colorProfile = DEFAULT_THEME;
-		rateDraft = buildRateDraft(resolveShifts(site.ratesJson));
-
-		const h = new Date().getHours();
-		selectedShift = h >= 22 || h < 6 ? '24x7' : h < 14 ? 'morning' : 'evening';
-
-		clockTimer = setInterval(() => {
-			const d = new Date();
-			nowHour = d.getHours();
-			nowMinute = d.getMinutes();
-		}, 30_000);
-
-		syncHashToRoute();
-		window.addEventListener('hashchange', syncHashToRoute);
-		return () => {
-			window.removeEventListener('hashchange', syncHashToRoute);
-			if (clockTimer) clearInterval(clockTimer);
-		};
-	});
-
-	onDestroy(() => {
-		if (clockTimer) clearInterval(clockTimer);
-	});
-
-	function persistBookings(next: BookingRecord[]) {
-		bookings = next;
-		localStorage.setItem(LS_BOOKINGS, JSON.stringify(next));
 	}
 
-	function persistUsers(next: UserRecord[]) {
-		users = next;
-		localStorage.setItem(LS_USERS, JSON.stringify(next));
-	}
-
-	function persistSite(next: SiteSettings) {
-		site = next;
-		localStorage.setItem(LS_SETTINGS, JSON.stringify(next));
-	}
-
-	function persistInvites(next: SeatInviteRecord[]) {
-		invites = next;
-		localStorage.setItem('studyhall_spa_invites', JSON.stringify(next));
-	}
-
-	async function copyUrlSpa(key: string, text: string) {
+	async function bootstrapLiveServer() {
+		serverOnline = 'checking';
+		serverError = '';
 		try {
-			await navigator.clipboard.writeText(text);
-			copiedUrlKey = key;
-			setTimeout(() => {
-				if (copiedUrlKey === key) copiedUrlKey = '';
-			}, 2000);
-		} catch {
-			// ignore clipboard failures
+			const res = await fetch('/api/auth');
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			const cfg = await res.json();
+			hasAdmin = Boolean(cfg.hasAdmin);
+			user = cfg.user ?? null;
+			if (cfg.hallName) hallName = cfg.hallName;
+			if (cfg.hallTagline) hallTagline = cfg.hallTagline;
+			if (cfg.hallAddress) hallAddress = cfg.hallAddress;
+			if (cfg.theme) activeTheme = cfg.theme;
+			if (cfg.banner) banner = cfg.banner;
+			bookingsPaused = Boolean(cfg.bookingsPaused);
+			if (cfg.shifts?.length) shifts = cfg.shifts;
+			if (cfg.themeProfiles?.length) themeProfiles = cfg.themeProfiles;
+			serverOnline = 'online';
+
+			if (user) {
+				if (!memberName) memberName = user.name;
+				if (!memberPhone) memberPhone = user.phone;
+				if (user.role === 'admin') {
+					await loadDashboard();
+				} else {
+					await loadMyBookings();
+				}
+			}
+
+			// Refresh seats for live preview
+			await refreshAvailability();
+
+			// Check URL invite token
+			const invToken = new URLSearchParams(window.location.search).get('invite')?.trim().toUpperCase();
+			if (invToken) {
+				const ir = await fetch(`/api/admin/invites?token=${encodeURIComponent(invToken)}`);
+				if (ir.ok) {
+					const ip = await ir.json();
+					if (ip.invite?.status === 'pending') {
+						invite = ip.invite;
+						if (ip.invite.invitee_name && !uName) uName = ip.invite.invitee_name;
+					}
+				}
+			}
+
+			// Route signed-in admin visiting root straight to admin console
+			if (hasAdmin && user?.role === 'admin' && !invToken && (!window.location.hash || window.location.hash === '#home')) {
+				go('admin');
+			}
+		} catch (err: any) {
+			serverOnline = 'offline';
+			serverError = `Could not reach live server at ${getApiBase()}. Check your connection or update Server URL below.`;
 		}
 	}
 
-	function createInviteSpa(e: SubmitEvent) {
+	async function saveServerUrl() {
+		apiBase = setApiBase(apiBaseDraft);
+		setAuthToken(null);
+		user = null;
+		await bootstrapLiveServer();
+	}
+
+	async function loadMyBookings() {
+		if (!user) return;
+		const res = await fetch('/api/bookings');
+		if (res.ok) {
+			const payload = await res.json();
+			myBookings = payload.bookings ?? [];
+		}
+	}
+
+	async function loadMyWaitlist() {
+		if (!user) return;
+		const res = await fetch('/api/waitlist');
+		if (res.ok) {
+			const payload = await res.json();
+			myWaitlist = payload.entries ?? [];
+		}
+	}
+
+	async function refreshAvailability() {
+		if (!validateStartDate(selectedDate).ok) return;
+		loadingSeats = true;
+		try {
+			const res = await fetch(
+				`/api/seats?date=${encodeURIComponent(selectedDate)}&shift=${encodeURIComponent(selectedShift)}`
+			);
+			if (res.ok) {
+				const payload = await res.json();
+				seats = payload.seats;
+				availableCount = payload.availableCount;
+				if (selectedSeat) {
+					const updated = seats.find((s) => s.id === selectedSeat?.id);
+					selectedSeat = updated && updated.state !== 'occupied' ? updated : null;
+				}
+			}
+		} finally {
+			loadingSeats = false;
+		}
+	}
+
+	async function loadDashboard() {
+		if (!isAdmin) return;
+		loadingDashboard = true;
+		try {
+			const res = await fetch('/api/admin');
+			if (res.ok) {
+				const payload = await res.json();
+				settings = payload.settings ?? {};
+				waStatus = payload.waStatus ?? waStatus;
+				bookings = payload.bookings ?? [];
+				logs = payload.logs ?? [];
+				stats = { ...stats, ...(payload.stats ?? {}) };
+				if (payload.shifts?.length) shifts = payload.shifts;
+				if (payload.themeProfiles?.length) themeProfiles = payload.themeProfiles;
+				expiringBookings = payload.expiringBookings ?? [];
+				if (!waPairPhone) waPairPhone = settings.admin_phone || '';
+				if (!testPhone) testPhone = settings.admin_phone || '';
+			}
+		} finally {
+			loadingDashboard = false;
+		}
+	}
+
+	async function pollWaStatus() {
+		if (!isAdmin) return;
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'wa_status' })
+		});
+		if (res.ok) {
+			const payload = await res.json();
+			waStatus = payload.waStatus;
+		}
+	}
+
+	async function handleLogout() {
+		await fetch('/api/auth', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'logout' })
+		}).catch(() => {});
+		setAuthToken(null);
+		user = null;
+		myBookings = [];
+		myWaitlist = [];
+		claimedBooking = null;
+		go('home');
+	}
+
+	// Auth Handlers
+	async function handleInitialAdminSetup(e: SubmitEvent) {
 		e.preventDefault();
-		adminError = '';
-		if (invName.trim() && !validateName(invName).ok) {
-			adminError = validateName(invName).error || 'Invalid name.';
-			return;
-		}
-		if (invPhone.trim() && !validatePhone(invPhone).ok) {
-			adminError = validatePhone(invPhone).error || 'Invalid phone.';
-			return;
-		}
-		const seatDef = SEATS.find((s) => s.id === invSeatId) ?? SEATS[0];
-		const days = invPlan === 'daily' ? 1 : invPlan === 'weekly' ? 7 : 30;
-		const endDate = addDaysIso(invStartDate, days);
-		const overlap = bookings.some(
-			(b) =>
-				b.seat_id === seatDef.id &&
-				b.status !== 'cancelled' &&
-				b.start_date <= endDate &&
-				b.end_date >= invStartDate &&
-				shiftsOverlap(invShift, b.shift)
-		);
-		if (overlap) {
-			adminError = `Desk ${seatDef.id} already has an overlapping booking between ${invStartDate} and ${endDate}.`;
-			return;
-		}
-		const amountInr = calculatePrice(invShift, invPlan, resolveShifts(site.ratesJson));
-		const token = `INV-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-		const phoneNorm = invPhone.trim() ? validatePhone(invPhone).normalized : '';
-		const rec: SeatInviteRecord = {
-			token,
-			seat_id: seatDef.id,
-			zone_label: seatDef.zoneLabel,
-			shift: invShift,
-			plan_type: invPlan,
-			start_date: invStartDate,
-			end_date: endDate,
-			amount_inr: amountInr,
-			invitee_name: invName.trim(),
-			invitee_phone: phoneNorm,
-			status: 'pending'
-		};
-		persistInvites([rec, ...invites]);
-		const base = `${window.location.origin}${window.location.pathname}`;
-		const url = `${base}?invite=${token}#user`;
-		const text = `Hello${rec.invitee_name ? ` ${rec.invitee_name}` : ''}! Your desk ${rec.seat_id} (${rec.zone_label}) at ${site.hallName} is ready. Sign up here: ${url}`;
-		const waUrl = phoneNorm
-			? `https://wa.me/${phoneNorm}?text=${encodeURIComponent(text)}`
-			: `https://wa.me/?text=${encodeURIComponent(text)}`;
-		lastSpaInvite = { url, waUrl, token, seatId: rec.seat_id };
-		invName = '';
-		invPhone = '';
-		showToast(`Invite link ready for Desk ${rec.seat_id}!`);
-	}
-
-	function revokeInviteSpa(token: string) {
-		persistInvites(
-			invites.map((i) => (i.token === token && i.status === 'pending' ? { ...i, status: 'revoked' } : i))
-		);
-		showToast(`Revoked ${token}.`);
-	}
-
-	function addOngoingSpa(e: SubmitEvent) {
-		e.preventDefault();
-		adminError = '';
-		const nCheck = validateName(oldName);
-		if (!nCheck.ok) {
-			adminError = nCheck.error || 'Enter a valid name.';
-			return;
-		}
-		const pCheck = validatePhone(oldPhone);
-		if (!pCheck.ok) {
-			adminError = pCheck.error || 'Enter a valid phone.';
-			return;
-		}
-		if (!oldStartDate || !oldEndDate || oldEndDate < oldStartDate) {
-			adminError = 'Valid Until date cannot be before Start Date.';
-			return;
-		}
-		const seatDef = SEATS.find((s) => s.id === oldSeatId) ?? SEATS[0];
-		const overlap = bookings.some(
-			(b) =>
-				b.seat_id === seatDef.id &&
-				b.status !== 'cancelled' &&
-				b.start_date <= oldEndDate &&
-				b.end_date >= oldStartDate &&
-				shiftsOverlap(oldShift, b.shift)
-		);
-		if (overlap) {
-			adminError = `Desk ${seatDef.id} already has an overlapping booking between ${oldStartDate} and ${oldEndDate}.`;
-			return;
-		}
-		const code = `SSH-${oldStartDate.slice(2, 4)}${oldStartDate.slice(5, 7)}-${Math.floor(1000 + Math.random() * 9000)}`;
-		const rec: BookingRecord = {
-			booking_code: code,
-			member_name: nCheck.cleaned,
-			member_phone: pCheck.normalized,
-			seat_id: seatDef.id,
-			zone_label: seatDef.zoneLabel,
-			shift: oldShift,
-			plan_type: oldPlan,
-			start_date: oldStartDate,
-			end_date: oldEndDate,
-			amount_inr: Math.max(0, Math.round(Number(oldAmount) || 0)),
-			status: 'confirmed',
-			created_at: new Date().toISOString()
-		};
-		persistBookings([rec, ...bookings]);
-		if (!users.some((u) => u.phone === pCheck.normalized)) {
-			persistUsers([
-				...users,
-				{
+		setupError = '';
+		const nCheck = validateName(setupName);
+		if (!nCheck.ok) { setupError = nCheck.error || 'Invalid admin name.'; return; }
+		const pCheck = validatePhone(setupPhone);
+		if (!pCheck.ok) { setupError = pCheck.error || 'Invalid phone number.'; return; }
+		if (!validatePassword(setupPassword).ok) { setupError = validatePassword(setupPassword).error || 'Weak password.'; return; }
+		if (setupPassword !== setupConfirm) { setupError = 'Passwords do not match.'; return; }
+		setupLoading = true;
+		try {
+			const res = await fetch('/api/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'setup_admin',
 					name: nCheck.cleaned,
 					phone: pCheck.normalized,
-					email: '',
-					password: `${nCheck.cleaned.slice(0, 3)}@12345`,
-					role: 'member',
-					notes: oldNotes.trim(),
-					created_at: todayIso()
-				}
-			]);
+					password: setupPassword,
+					hallName: setupHallName.trim(),
+					hallTagline: setupHallTagline.trim(),
+					hallAddress: setupHallAddress.trim(),
+					colorProfile: setupTheme,
+					startWaPairing: false
+				})
+			});
+			const payload = await res.json();
+			if (!res.ok) { setupError = payload.error || 'Setup failed.'; return; }
+			if (payload.token) setAuthToken(payload.token);
+			await bootstrapLiveServer();
+			activeTab = 'wiring';
+			go('admin');
+		} finally {
+			setupLoading = false;
 		}
-		oldName = '';
-		oldPhone = '';
-		showToast(`Added ongoing member ${rec.member_name} on Desk ${rec.seat_id} (${code})!`);
 	}
 
-	function addLog(entry: Omit<OutboxLog, 'time'>) {
-		const next = [{ ...entry, time: new Date().toLocaleTimeString() }, ...logs].slice(0, 60);
-		logs = next;
-		localStorage.setItem(LS_LOGS, JSON.stringify(next));
-	}
-
-	let activeShifts = $derived(resolveShifts(site.ratesJson));
-	let isOwlClock = $derived(nowHour >= 22 || nowHour < 6);
-	let isNightHero = $derived(
-		ambienceOverride === 'night' ? true : ambienceOverride === 'theme' ? false : isOwlClock
-	);
-	let sessionHeadline = $derived(
-		nowHour >= 22 || nowHour < 6
-			? 'Owl Hours. The Hall Is Yours.'
-			: nowHour < 14
-				? 'Morning Focus in Session.'
-				: 'Afternoon & Evening Quiet.'
-	);
-	let clockLabel = $derived(
-		`${String(nowHour).padStart(2, '0')}:${String(nowMinute).padStart(2, '0')}`
-	);
-	let timelinePct = $derived(
-		Math.min(100, Math.max(0, ((nowHour * 60 + nowMinute - 360) / 960) * 100))
-	);
-
-	let liveSeats = $derived.by(() => {
-		const active = bookings.filter(
-			(b) => b.status !== 'cancelled' && b.start_date <= selectedDate && b.end_date >= selectedDate
-		);
-		const bySeat = new Map<string, ShiftId[]>();
-		for (const b of active) {
-			const list = bySeat.get(b.seat_id) ?? [];
-			list.push(b.shift);
-			bySeat.set(b.seat_id, list);
+	async function handleUserAuth(e: SubmitEvent) {
+		e.preventDefault();
+		uError = '';
+		uSuccess = '';
+		const pCheck = validatePhone(uPhone);
+		if (!pCheck.ok) { uError = pCheck.error || 'Invalid mobile number.'; return; }
+		if (authMode === 'signup') {
+			const nCheck = validateName(uName);
+			if (!nCheck.ok) { uError = nCheck.error || 'Invalid name.'; return; }
+			if (!validatePassword(uPassword).ok) { uError = validatePassword(uPassword).error || 'Weak password.'; return; }
+			if (uPassword !== uConfirm) { uError = 'Passwords do not match.'; return; }
 		}
-		return SEATS.map((seat) => {
-			const bookedShifts = bySeat.get(seat.id) ?? [];
-			const conflict = bookedShifts.some((s) => shiftsOverlap(selectedShift, s));
-			const state: 'available' | 'occupied' | 'partial' = conflict
-				? 'occupied'
-				: bookedShifts.length > 0
-					? 'partial'
-					: 'available';
-			return { ...seat, state, bookedShifts } satisfies SeatLive;
-		});
-	});
-
-	let perShift = $derived.by(() => {
-		const today = todayIso();
-		const active = bookings.filter(
-			(b) => b.status !== 'cancelled' && b.start_date <= today && b.end_date >= today
-		);
-		const bySeat = new Map<string, ShiftId[]>();
-		for (const b of active) {
-			const list = bySeat.get(b.seat_id) ?? [];
-			list.push(b.shift);
-			bySeat.set(b.seat_id, list);
-		}
-		const counts: Record<ShiftId, number> = { morning: 0, evening: 0, fullday: 0, '24x7': 0 };
-		for (const s of SHIFTS) {
-			let open = 0;
-			for (const seat of SEATS) {
-				if (!(bySeat.get(seat.id) ?? []).some((x) => shiftsOverlap(s.id, x))) open++;
+		uLoading = true;
+		try {
+			const res = await fetch('/api/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: authMode,
+					name: uName.trim(),
+					phone: pCheck.normalized,
+					email: uEmail.trim(),
+					password: uPassword,
+					inviteToken: invite?.token || ''
+				})
+			});
+			const payload = await res.json();
+			if (!res.ok) { uError = payload.error || 'Authentication failed.'; return; }
+			if (payload.token) setAuthToken(payload.token);
+			user = payload.user;
+			memberName = user?.name || '';
+			memberPhone = user?.phone || '';
+			if (payload.booking) {
+				claimedBooking = payload.booking;
+				invite = null;
+				uSuccess = `Desk ${payload.booking.seat_id} confirmed!`;
+			} else if (payload.inviteError) {
+				uError = `Signed in, but invite could not be claimed: ${payload.inviteError}`;
+			} else if (payload.user?.role === 'admin') {
+				activeTab = 'wiring';
+				go('admin');
+				await loadDashboard();
+			} else {
+				uSuccess = authMode === 'signup' ? 'Account created!' : 'Signed in!';
+				await loadMyBookings();
+				go('book');
 			}
-			counts[s.id] = open;
+		} finally {
+			uLoading = false;
 		}
-		return counts;
-	});
+	}
 
-	let zoneStats = $derived(
-		ZONES.filter((z) => z.id !== 'all').map((z) => {
-			const inZone = liveSeats.filter((s) => s.zone === z.id);
-			const open = inZone.filter((s) => s.state !== 'occupied').length;
-			const total = inZone.length || 1;
-			return {
-				id: z.id,
-				label: z.label.split('(')[0].trim(),
-				open,
-				total,
-				openPct: Math.round((open / total) * 100)
+	async function handleAdminLogin(e: SubmitEvent) {
+		e.preventDefault();
+		adminAuthError = '';
+		const pCheck = validatePhone(loginPhone);
+		if (!pCheck.ok) { adminAuthError = pCheck.error || 'Invalid phone number.'; return; }
+		adminAuthLoading = true;
+		try {
+			const res = await fetch('/api/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'login', phone: pCheck.normalized, password: loginPassword })
+			});
+			const payload = await res.json();
+			if (!res.ok) { adminAuthError = payload.error || 'Login failed.'; return; }
+			if (payload.user?.role !== 'admin') {
+				adminAuthError = 'This is a member account, not the hall admin.';
+				return;
+			}
+			if (payload.token) setAuthToken(payload.token);
+			user = payload.user;
+			activeTab = 'wiring';
+			await loadDashboard();
+		} finally {
+			adminAuthLoading = false;
+		}
+	}
+
+	async function handleResignupAdmin(e: SubmitEvent) {
+		e.preventDefault();
+		adminAuthError = '';
+		const nCheck = validateName(resignupName);
+		const pCheck = validatePhone(resignupPhone);
+		if (!nCheck.ok || !pCheck.ok || !validatePassword(resignupPassword).ok || resignupPassword !== resignupConfirm) {
+			adminAuthError = nCheck.error || pCheck.error || validatePassword(resignupPassword).error || 'Passwords do not match.';
+			return;
+		}
+		adminAuthLoading = true;
+		try {
+			const res = await fetch('/api/auth', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'resignup_admin',
+					currentPhone: resignupCurrentPhone,
+					currentPassword: resignupCurrentPassword,
+					name: nCheck.cleaned,
+					phone: pCheck.normalized,
+					password: resignupPassword
+				})
+			});
+			const payload = await res.json();
+			if (!res.ok) { adminAuthError = payload.error || 'Admin re-signup failed.'; return; }
+			if (payload.token) setAuthToken(payload.token);
+			user = payload.user;
+			activeTab = 'wiring';
+			await loadDashboard();
+		} finally {
+			adminAuthLoading = false;
+		}
+	}
+
+	// Booking & Waitlist
+	async function submitBooking(e: SubmitEvent) {
+		e.preventDefault();
+		bookingError = '';
+		if (!selectedSeat) { bookingError = 'Please select an available desk on the map.'; return; }
+		const dCheck = validateStartDate(selectedDate);
+		if (!dCheck.ok) { bookingError = dCheck.error || 'Invalid date.'; return; }
+		const nCheck = validateName(memberName);
+		if (!nCheck.ok) { bookingError = nCheck.error || 'Invalid name.'; return; }
+		const pCheck = validatePhone(memberPhone);
+		if (!pCheck.ok) { bookingError = pCheck.error || 'Invalid phone.'; return; }
+		submittingBooking = true;
+		try {
+			const res = await fetch('/api/bookings', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					seatId: selectedSeat.id,
+					shift: selectedShift,
+					planType: selectedPlan,
+					startDate: selectedDate,
+					memberName: nCheck.cleaned,
+					memberPhone: pCheck.normalized,
+					paymentMode
+				})
+			});
+			const payload = await res.json();
+			if (!res.ok) { bookingError = payload.error || 'Booking failed.'; return; }
+			confirmedResult = payload;
+			selectedSeat = null;
+			await refreshAvailability();
+			await loadMyBookings();
+		} finally {
+			submittingBooking = false;
+		}
+	}
+
+	async function renewMemberBooking(code: string, planType: PlanType) {
+		renewingCode = `${code}:${planType}`;
+		try {
+			const res = await fetch('/api/bookings', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'renew', bookingCode: code, planType })
+			});
+			const payload = await res.json();
+			if (!res.ok) {
+				renewToast = { ...renewToast, [code]: { ok: false, msg: payload.error || 'Renewal failed.' } };
+				return;
+			}
+			myBookings = myBookings.map((b) => (b.booking_code === code ? payload.booking : b));
+			renewToast = {
+				...renewToast,
+				[code]: { ok: true, msg: `Renewed until ${payload.booking.end_date}!` }
 			};
-		})
-	);
+		} finally {
+			renewingCode = '';
+		}
+	}
 
-	let openCount = $derived(liveSeats.filter((s) => s.state !== 'occupied').length);
-	let occupancyPct = $derived(Math.round(((SEATS.length - openCount) / SEATS.length) * 100));
-	let previewPrice = $derived(calculatePrice(selectedShift, selectedPlan, activeShifts));
-	let selectedShiftObj = $derived(
-		activeShifts.find((s) => s.id === selectedShift) ?? activeShifts[2] ?? SHIFTS[2]
-	);
-	let computedDays = $derived(selectedPlan === 'daily' ? 1 : selectedPlan === 'weekly' ? 7 : 30);
-	let computedEndDate = $derived(addDaysIso(selectedDate, computedDays));
+	async function joinWaitlist(e: SubmitEvent) {
+		e.preventDefault();
+		wlMsg = '';
+		wlError = '';
+		wlBusy = true;
+		try {
+			const res = await fetch('/api/waitlist', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'join',
+					zone: wlZone,
+					seatId: wlSeatId.trim().toUpperCase(),
+					shift: wlShift,
+					planType: wlPlan,
+					startDate: wlStartDate
+				})
+			});
+			const payload = await res.json();
+			if (!res.ok) { wlError = payload.error || 'Could not join waitlist.'; return; }
+			wlMsg = 'Added to waitlist! We will alert you when a desk opens.';
+			wlSeatId = '';
+			await loadMyWaitlist();
+		} finally {
+			wlBusy = false;
+		}
+	}
 
-	let hasAdmin = $derived(users.some((u) => u.role === 'admin'));
-	let isAdmin = $derived(currentUser?.role === 'admin');
-	let myBookings = $derived(
-		currentUser ? bookings.filter((b) => b.member_phone === currentUser?.phone) : []
-	);
-	let filteredBookings = $derived(
-		searchBooking.trim()
-			? bookings.filter((b) =>
-					`${b.booking_code} ${b.member_name} ${b.member_phone} ${b.seat_id}`
-						.toLowerCase()
-						.includes(searchBooking.trim().toLowerCase())
-				)
-			: bookings
-	);
+	async function cancelWaitlist(id: number) {
+		await fetch('/api/waitlist', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'cancel', id })
+		});
+		await loadMyWaitlist();
+	}
 
-	let membersList = $derived(
-		users
-			.filter((u) =>
-				memberQuery.trim()
-					? `${u.name} ${u.phone} ${u.email} ${u.notes ?? ''}`
-							.toLowerCase()
-							.includes(memberQuery.trim().toLowerCase())
-					: true
-			)
-			.map((u) => {
-				const userBookings = bookings.filter((b) => b.member_phone === u.phone);
-				const active = userBookings.find((b) => b.status !== 'cancelled' && b.end_date >= todayIso());
-				const totalSpent = userBookings
-					.filter((b) => b.status !== 'cancelled')
-					.reduce((acc, b) => acc + b.amount_inr, 0);
-				return {
-					...u,
-					bookingCount: userBookings.length,
-					activeSeat: active?.seat_id ?? null,
-					activeEnd: active?.end_date ?? null,
-					totalSpent
-				};
+	// Admin Actions (WhatsApp Wiring + Operations)
+	async function saveAllSettings() {
+		saving = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'save_settings', settings })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Failed saving settings.'; return; }
+			settings = payload.settings;
+			if (payload.shifts) shifts = payload.shifts;
+			hallName = settings.hall_name || hallName;
+			hallTagline = settings.hall_tagline || hallTagline;
+			hallAddress = settings.hall_address || hallAddress;
+			if (settings.color_profile) activeTheme = settings.color_profile as ThemeId;
+			banner = { enabled: settings.banner_enabled === 'true', text: settings.banner_text || '' };
+			bookingsPaused = settings.bookings_paused === 'true';
+			showToast('Settings & theme applied live!');
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function saveRates(ratesJson: string) {
+		saving = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'save_settings', settings: { rates_json: ratesJson } })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Failed updating rates.'; return; }
+			settings = payload.settings;
+			if (payload.shifts) shifts = payload.shifts;
+			showToast('Live rates updated across all pages!');
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function requestPairingCode() {
+		const pCheck = validatePhone(waPairPhone, settings.default_country_code || '91');
+		if (!pCheck.ok) { actionError = pCheck.error || 'Enter a valid WhatsApp phone.'; return; }
+		saving = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'wa_pair_phone', phone: pCheck.normalized })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Could not start pairing.'; return; }
+			waStatus = payload.waStatus;
+			settings.admin_phone = payload.adminPhone;
+			showToast('Pairing code requested! Enter it in WhatsApp → Linked Devices.');
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function requestQrCode() {
+		saving = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'wa_qr' })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Could not generate QR.'; return; }
+			waStatus = payload.waStatus;
+			showToast('QR Code ready — scan with WhatsApp Linked Devices.');
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function disconnectWa() {
+		saving = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'wa_disconnect' })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Disconnect failed.'; return; }
+			waStatus = payload.waStatus;
+			showToast('WhatsApp device unlinked.');
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function sendTestAlert() {
+		const rawPhone = testPhone || settings.admin_phone;
+		const pCheck = validatePhone(rawPhone, settings.default_country_code || '91');
+		if (!pCheck.ok) { actionError = `Test Recipient: ${pCheck.error}`; return; }
+		saving = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'test_alert', phone: pCheck.normalized })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Test alert failed.'; return; }
+			showToast(`Test Pass ${payload.testCode} dispatched!`);
+			await loadDashboard();
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function handleCheckin(codeToUse?: string) {
+		if (checkingIn) return;
+		const code = extractBookingCode(codeToUse ?? scanCode);
+		if (!code) return;
+		scanCode = code;
+		checkingIn = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'checkin', bookingCode: code })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Check-in failed.'; return; }
+			scanCode = '';
+			showToast(`Checked in Desk ${payload.booking.seat_id} (${payload.booking.member_name})!`);
+			await loadDashboard();
+		} finally {
+			checkingIn = false;
+		}
+	}
+
+	async function resendPass(code: string) {
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'resend_pass', bookingCode: code })
+		});
+		if (!res.ok) { actionError = `Failed resending ${code}.`; return; }
+		showToast(`Re-sent WhatsApp Barcode Pass & SMS for ${code}`);
+		await loadDashboard();
+	}
+
+	async function cancelBooking(code: string) {
+		if (cancellingCode) return;
+		if (confirmingCancelCode !== code) { confirmingCancelCode = code; return; }
+		confirmingCancelCode = null;
+		cancellingCode = code;
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'cancel_booking', bookingCode: code })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Cancellation failed.'; return; }
+			showToast(`Cancelled ${code}. Desk freed.`);
+			await loadDashboard();
+		} finally {
+			cancellingCode = null;
+		}
+	}
+
+	async function quickTogglePayment(b: any) {
+		const nextStatus = b.payment_status === 'paid' ? 'pending' : 'paid';
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'update_payment',
+				bookingCode: b.booking_code,
+				paymentStatus: nextStatus,
+				paymentMode: b.payment_mode || 'cash',
+				receiptNo: b.receipt_no || ''
 			})
-	);
+		});
+		if (!res.ok) { actionError = 'Could not update payment.'; return; }
+		showToast(`Marked ${b.booking_code} as ${nextStatus.toUpperCase()}.`);
+		await loadDashboard();
+	}
 
-	let expiringBookings = $derived.by(() => {
-		const today = todayIso();
-		const limit = addDaysIso(today, (site.expiryAlertDays ?? 1) + 1);
-		return bookings.filter(
-			(b) => b.status !== 'cancelled' && b.end_date >= today && b.end_date <= limit
-		);
-	});
+	async function savePaymentEdit() {
+		if (!paymentEdit) return;
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'update_payment',
+				bookingCode: paymentEdit.code,
+				paymentStatus: paymentEdit.status,
+				paymentMode: paymentEdit.mode,
+				receiptNo: paymentEdit.receipt
+			})
+		});
+		const payload = await res.json();
+		if (!res.ok) { actionError = payload.error || 'Payment update failed.'; return; }
+		showToast(`Updated payment for ${paymentEdit.code}.`);
+		paymentEdit = null;
+		await loadDashboard();
+	}
 
-	let logbookEntries = $derived(
-		bookings.filter((b) => {
-			if (logbookStatus !== 'all' && b.status !== logbookStatus) return false;
-			if (!logbookQ.trim()) return true;
-			return `${b.booking_code} ${b.member_name} ${b.member_phone} ${b.seat_id}`
-				.toLowerCase()
-				.includes(logbookQ.trim().toLowerCase());
-		})
-	);
+	async function confirmTransfer() {
+		if (!transferTarget) return;
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'transfer_seat',
+				bookingCode: transferTarget.code,
+				newSeatId: transferTarget.newSeat
+			})
+		});
+		const payload = await res.json();
+		if (!res.ok) { actionError = payload.error || 'Transfer failed.'; return; }
+		showToast(`Transferred ${transferTarget.code} from ${transferTarget.oldSeat} to ${transferTarget.newSeat}!`);
+		transferTarget = null;
+		await loadDashboard();
+	}
 
-	let nameCheck = $derived(memberName ? validateName(memberName) : { ok: true, error: undefined });
-	let phoneCheck = $derived(memberPhone ? validatePhone(memberPhone) : { ok: true, error: undefined });
-	let pwCheck = $derived(validatePassword(accountPassword));
+	async function confirmAdminRenew() {
+		if (!renewTarget) return;
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				action: 'renew_booking',
+				bookingCode: renewTarget.code,
+				planType: renewTarget.planType,
+				paymentStatus: 'paid',
+				paymentMode: 'cash'
+			})
+		});
+		const payload = await res.json();
+		if (!res.ok) { actionError = payload.error || 'Renewal failed.'; return; }
+		showToast(`Renewed ${renewTarget.code} until ${payload.booking.end_date}!`);
+		renewTarget = null;
+		await loadDashboard();
+	}
 
-	let uNameCheck = $derived(uName ? validateName(uName) : { ok: true, error: undefined });
-	let uPhoneCheck = $derived(uPhone ? validatePhone(uPhone) : { ok: true, error: undefined });
-	let uPwCheck = $derived(validatePassword(uPassword));
-	let uPwMatch = $derived(!uConfirm || uPassword === uConfirm);
+	async function sendExpiryAlertsNow() {
+		sendingExpiry = true;
+		try {
+			const res = await fetch('/api/admin', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'send_expiry_alerts' })
+			});
+			const payload = await res.json();
+			if (!res.ok) { actionError = payload.error || 'Expiry sweep failed.'; return; }
+			showToast(`Expiry alerts: ${payload.sentCount} sent, ${payload.skippedCount} skipped.`);
+			await loadDashboard();
+		} finally {
+			sendingExpiry = false;
+		}
+	}
 
-	let aPwCheck = $derived(validatePassword(aPassword));
-	let aPwMatch = $derived(!aConfirm || aPassword === aConfirm);
+	async function clearDemoBookings() {
+		const res = await fetch('/api/admin', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ action: 'clear_demo' })
+		});
+		if (!res.ok) { actionError = 'Could not clear samples.'; return; }
+		showToast('Sample bookings cleared.');
+		await loadDashboard();
+	}
 
 	async function copyPassCode(code: string) {
 		try {
 			await navigator.clipboard.writeText(code);
 			copiedCode = true;
 			setTimeout(() => (copiedCode = false), 2000);
-		} catch {
-			// ignore
-		}
+		} catch { /* ignore */ }
 	}
 
-	async function submitBooking(e: SubmitEvent) {
-		e.preventDefault();
-		bookingError = '';
-		if (site.bookingsPaused) {
-			bookingError = 'Online bookings are temporarily paused by the Hall Administrator.';
-			return;
-		}
-		if (!selectedSeat) {
-			bookingError = 'Please select an open desk on the 135-seat Study Hall map first.';
-			return;
-		}
-		const dCheck = validateStartDate(selectedDate);
-		if (!dCheck.ok) {
-			bookingError = dCheck.error || 'Invalid start date.';
-			return;
-		}
-		const nCheck = validateName(memberName);
-		if (!nCheck.ok) {
-			bookingError = nCheck.error || 'Invalid name.';
-			return;
-		}
-		const pCheck = validatePhone(memberPhone);
-		if (!pCheck.ok) {
-			bookingError = pCheck.error || 'Invalid phone number.';
-			return;
-		}
-		if (!currentUser && createAccount) {
-			if (!pwCheck.ok) {
-				bookingError = pwCheck.error || 'Password does not meet security rules.';
-				return;
+	onMount(() => {
+		syncHash();
+		window.addEventListener('hashchange', syncHash);
+		bootstrapLiveServer();
+		pollTimer = setInterval(() => {
+			if (isAdmin && ['connecting', 'qr', 'pairing'].includes(waStatus.state)) pollWaStatus();
+		}, 3000);
+		seatTimer = setInterval(() => {
+			if (document.visibilityState === 'visible' && route === 'book' && !submittingBooking && !confirmedResult) {
+				refreshAvailability();
 			}
-			if (users.some((u) => u.phone === pCheck.normalized)) {
-				bookingError = 'Account already exists with this mobile. Please sign in under User Portal.';
-				return;
-			}
-			const newUser: UserRecord = {
-				name: nCheck.cleaned,
-				phone: pCheck.normalized,
-				email: '',
-				password: accountPassword,
-				role: 'member',
-				created_at: todayIso()
-			};
-			persistUsers([...users, newUser]);
-			currentUser = newUser;
-			localStorage.setItem(LS_SESSION, newUser.phone);
-		}
-
-		const overlap = bookings.some(
-			(b) =>
-				b.seat_id === selectedSeat?.id &&
-				b.status !== 'cancelled' &&
-				b.start_date <= computedEndDate &&
-				b.end_date >= selectedDate &&
-				shiftsOverlap(selectedShift, b.shift)
-		);
-		if (overlap) {
-			bookingError = `Desk ${selectedSeat.id} is already booked for an overlapping shift.`;
-			return;
-		}
-
-		const code = `SSH-${selectedDate.slice(2, 4)}${selectedDate.slice(5, 7)}-${Math.floor(1000 + Math.random() * 9000)}`;
-		const created: BookingRecord = {
-			booking_code: code,
-			member_name: nCheck.cleaned,
-			member_phone: pCheck.normalized,
-			seat_id: selectedSeat.id,
-			zone_label: selectedSeat.zoneLabel,
-			shift: selectedShift,
-			plan_type: selectedPlan,
-			start_date: selectedDate,
-			end_date: computedEndDate,
-			amount_inr: previewPrice,
-			status: 'confirmed',
-			created_at: new Date().toISOString()
+		}, 30_000);
+		return () => {
+			window.removeEventListener('hashchange', syncHash);
 		};
+	});
 
-		persistBookings([created, ...bookings]);
-		addLog({
-			channel: 'whatsapp',
-			recipient: pCheck.normalized,
-			summary: `Pass ${code} · Desk ${created.seat_id} (${created.shift})`,
-			status: 'ready'
-		});
-		addLog({
-			channel: 'sms',
-			recipient: pCheck.normalized,
-			summary: `Study Hall Booking: Desk ${created.seat_id} confirmed. Pass ${code}`,
-			status: 'ready'
-		});
-
-		confirmedQrUrl = await QRCode.toDataURL(
-			JSON.stringify({
-				hall: site.hallName,
-				code,
-				seat: created.seat_id,
-				phone: created.member_phone,
-				valid: `${created.start_date}..${created.end_date}`
-			}),
-			{ width: 180, margin: 1 }
-		);
-		confirmedBooking = created;
-		selectedSeat = null;
-	}
-
-	function waLink(b: BookingRecord): string {
-		const text = [
-			`*${site.hallName.toUpperCase()} — SEAT PASS CONFIRMED*`,
-			`Pass Code: *${b.booking_code}*`,
-			`Member: ${b.member_name}`,
-			`Desk: *${b.seat_id}* (${b.zone_label})`,
-			`Shift: ${b.shift.toUpperCase()} · ₹${b.amount_inr}`,
-			`Valid: ${b.start_date} to ${b.end_date}`
-		].join('\n');
-		return `https://wa.me/${b.member_phone}?text=${encodeURIComponent(text)}`;
-	}
-
-	function claimSpaInvite(user: UserRecord): string {
-		if (!activeInviteToken) return '';
-		const inv = invites.find((i) => i.token === activeInviteToken && i.status === 'pending');
-		if (!inv) {
-			activeInviteToken = '';
-			return 'This seat invite link is no longer active.';
-		}
-		const overlap = bookings.some(
-			(b) =>
-				b.seat_id === inv.seat_id &&
-				b.status !== 'cancelled' &&
-				b.start_date <= inv.end_date &&
-				b.end_date >= inv.start_date &&
-				shiftsOverlap(inv.shift, b.shift)
-		);
-		if (overlap) {
-			activeInviteToken = '';
-			return `Desk ${inv.seat_id} was already booked by someone else.`;
-		}
-		const code = `SSH-${inv.start_date.slice(2, 4)}${inv.start_date.slice(5, 7)}-${Math.floor(1000 + Math.random() * 9000)}`;
-		persistBookings([
-			{
-				booking_code: code,
-				member_name: user.name,
-				member_phone: user.phone,
-				seat_id: inv.seat_id,
-				zone_label: inv.zone_label,
-				shift: inv.shift,
-				plan_type: inv.plan_type,
-				start_date: inv.start_date,
-				end_date: inv.end_date,
-				amount_inr: inv.amount_inr,
-				status: 'confirmed',
-				created_at: new Date().toISOString()
-			},
-			...bookings
-		]);
-		persistInvites(
-			invites.map((i) => (i.token === inv.token ? { ...i, status: 'claimed', booking_code: code } : i))
-		);
-		activeInviteToken = '';
-		return '';
-	}
-
-	function handleUserAuth(e: SubmitEvent) {
-		e.preventDefault();
-		userError = '';
-		userSuccess = '';
-		const pCheck = validatePhone(uPhone);
-		if (!pCheck.ok) {
-			userError = pCheck.error || 'Invalid mobile number.';
-			return;
-		}
-		if (userMode === 'signup') {
-			const nCheck = validateName(uName);
-			if (!nCheck.ok) {
-				userError = nCheck.error || 'Invalid name.';
-				return;
-			}
-			if (!uPwCheck.ok) {
-				userError = uPwCheck.error || 'Weak password.';
-				return;
-			}
-			if (uPassword !== uConfirm) {
-				userError = 'Passwords do not match.';
-				return;
-			}
-			if (users.some((u) => u.phone === pCheck.normalized)) {
-				userError = 'Mobile already registered. Switch to Login.';
-				return;
-			}
-			const created: UserRecord = {
-				name: nCheck.cleaned,
-				phone: pCheck.normalized,
-				email: uEmail.trim(),
-				password: uPassword,
-				role: 'member',
-				created_at: todayIso()
-			};
-			persistUsers([...users, created]);
-			currentUser = created;
-			memberName = created.name;
-			memberPhone = created.phone;
-			localStorage.setItem(LS_SESSION, created.phone);
-			const invErr = claimSpaInvite(created);
-			if (invErr) {
-				userError = `Account created, but invite could not be claimed: ${invErr}`;
-			} else {
-				userSuccess = 'Account created!';
-			}
-		} else {
-			const found = users.find((u) => u.phone === pCheck.normalized && u.password === uPassword);
-			if (!found) {
-				userError = 'Invalid mobile number or password.';
-				return;
-			}
-			currentUser = found;
-			memberName = found.name;
-			memberPhone = found.phone;
-			localStorage.setItem(LS_SESSION, found.phone);
-			if (found.role === 'admin') {
-				go('admin');
-			} else {
-				const invErr = claimSpaInvite(found);
-				if (invErr) userError = `Signed in, but invite could not be claimed: ${invErr}`;
-			}
-		}
-	}
-
-	function handleAdminSetup(e: SubmitEvent) {
-		e.preventDefault();
-		adminError = '';
-		if (hasAdmin) {
-			adminError = 'One-time admin registration is already locked.';
-			return;
-		}
-		const nCheck = validateName(aName);
-		const pCheck = validatePhone(aPhone);
-		if (!nCheck.ok || !pCheck.ok || !aPwCheck.ok || aPassword !== aConfirm) {
-			adminError = nCheck.error || pCheck.error || aPwCheck.error || 'Check admin setup fields.';
-			return;
-		}
-		const adminUser: UserRecord = {
-			name: nCheck.cleaned,
-			phone: pCheck.normalized,
-			email: '',
-			password: aPassword,
-			role: 'admin',
-			created_at: todayIso()
-		};
-		persistUsers([...users.filter((u) => u.phone !== pCheck.normalized), adminUser]);
-		adminPhone = pCheck.normalized;
-		localStorage.setItem(LS_ADMIN_PHONE, pCheck.normalized);
-		currentUser = adminUser;
-		localStorage.setItem(LS_SESSION, adminUser.phone);
-	}
-
-	function handleAdminLogin(e: SubmitEvent) {
-		e.preventDefault();
-		adminError = '';
-		const pCheck = validatePhone(aLoginPhone);
-		if (!pCheck.ok) {
-			adminError = pCheck.error || 'Invalid phone number.';
-			return;
-		}
-		const found = users.find(
-			(u) => u.role === 'admin' && u.phone === pCheck.normalized && u.password === aLoginPassword
-		);
-		if (!found) {
-			adminError = 'Invalid Admin phone or password.';
-			return;
-		}
-		currentUser = found;
-		localStorage.setItem(LS_SESSION, found.phone);
-	}
-
-	function requestOtpDemo(e: SubmitEvent) {
-		e.preventDefault();
-		adminError = '';
-		const pCheck = validatePhone(otpPhone);
-		if (!pCheck.ok) {
-			adminError = pCheck.error || 'Enter valid Admin phone.';
-			return;
-		}
-		const found = users.find((u) => u.role === 'admin' && u.phone === pCheck.normalized);
-		if (!found) {
-			adminError = 'No Admin account matches that phone number.';
-			return;
-		}
-		const code = String(Math.floor(100000 + Math.random() * 900000));
-		generatedOtpDemo = code;
-		otpStep = 'verify';
-		addLog({
-			channel: 'whatsapp',
-			recipient: pCheck.normalized,
-			summary: `Admin Recovery OTP: ${code}`,
-			status: 'ready'
-		});
-		addLog({
-			channel: 'sms',
-			recipient: pCheck.normalized,
-			summary: `Admin Recovery OTP: ${code}`,
-			status: 'ready'
-		});
-	}
-
-	function resetPasswordWithOtp(e: SubmitEvent) {
-		e.preventDefault();
-		adminError = '';
-		if (otpCode.trim() !== generatedOtpDemo) {
-			adminError = 'OTP does not match.';
-			return;
-		}
-		const pw = validatePassword(otpNewPw);
-		if (!pw.ok) {
-			adminError = pw.error || 'Weak password.';
-			return;
-		}
-		if (otpNewPw !== otpConfirmPw) {
-			adminError = 'Passwords do not match.';
-			return;
-		}
-		const pCheck = validatePhone(otpPhone);
-		const updated = users.map((u) =>
-			u.role === 'admin' && u.phone === pCheck.normalized ? { ...u, password: otpNewPw } : u
-		);
-		persistUsers(updated);
-		const adminObj = updated.find((u) => u.role === 'admin') ?? null;
-		currentUser = adminObj;
-		if (adminObj) localStorage.setItem(LS_SESSION, adminObj.phone);
-		generatedOtpDemo = '';
-		otpStep = 'request';
-		adminToast = 'Admin password reset and signed in.';
-	}
-
-	function handleAdminResignup(e: SubmitEvent) {
-		e.preventDefault();
-		adminError = '';
-		const curPhone = validatePhone(aCurPhone);
-		if (!curPhone.ok) {
-			adminError = 'Enter current Admin phone.';
-			return;
-		}
-		const existing = users.find(
-			(u) => u.role === 'admin' && u.phone === curPhone.normalized && u.password === aCurPassword
-		);
-		if (!existing) {
-			adminError = 'Current Admin credentials do not match.';
-			return;
-		}
-		const nCheck = validateName(aName);
-		const pCheck = validatePhone(aPhone);
-		if (!nCheck.ok || !pCheck.ok || !aPwCheck.ok || aPassword !== aConfirm) {
-			adminError = nCheck.error || pCheck.error || aPwCheck.error || 'Check new admin details.';
-			return;
-		}
-		const updated: UserRecord = {
-			name: nCheck.cleaned,
-			phone: pCheck.normalized,
-			email: '',
-			password: aPassword,
-			role: 'admin',
-			created_at: todayIso()
-		};
-		persistUsers([...users.filter((u) => u.role !== 'admin'), updated]);
-		adminPhone = pCheck.normalized;
-		localStorage.setItem(LS_ADMIN_PHONE, pCheck.normalized);
-		currentUser = updated;
-		localStorage.setItem(LS_SESSION, updated.phone);
-	}
-
-	function showToast(msg: string) {
-		adminToast = msg;
-		adminError = '';
-		setTimeout(() => {
-			if (adminToast === msg) adminToast = '';
-		}, 4500);
-	}
-
-	function checkInBooking(code?: string) {
-		const target = extractBookingCode(code ?? scanCode);
-		if (!target) return;
-		const found = bookings.find((b) => b.booking_code === target);
-		if (!found) {
-			adminError = `Pass ${target} not found.`;
-			return;
-		}
-		if (found.status === 'cancelled') {
-			adminError = `Pass ${target} was cancelled.`;
-			return;
-		}
-		if (found.status === 'checked_in') {
-			adminError = `Pass ${target} already checked in.`;
-			return;
-		}
-		const nowTime = new Date().toISOString().slice(0, 19).replace('T', ' ');
-		persistBookings(
-			bookings.map((b) =>
-				b.booking_code === target ? { ...b, status: 'checked_in', checked_in_at: nowTime } : b
-			)
-		);
-		addLog({
-			channel: 'whatsapp',
-			recipient: found.member_phone,
-			summary: `Check-in alert · Desk ${found.seat_id} · ${found.member_name}`,
-			status: 'ready'
-		});
-		addLog({
-			channel: 'sms',
-			recipient: found.member_phone,
-			summary: `${site.hallName}: ${found.member_name} checked in Desk ${found.seat_id}`,
-			status: 'ready'
-		});
-		scanCode = '';
-		showToast(`Checked in ${found.seat_id} (${found.member_name}) · WhatsApp & SMS logged.`);
-	}
-
-	function cancelBooking(code: string) {
-		if (confirmingCancelCode !== code) {
-			confirmingCancelCode = code;
-			return;
-		}
-		confirmingCancelCode = null;
-		const found = bookings.find((b) => b.booking_code === code);
-		persistBookings(
-			bookings.map((b) => (b.booking_code === code ? { ...b, status: 'cancelled' } : b))
-		);
-		if (found) {
-			addLog({
-				channel: 'whatsapp',
-				recipient: found.member_phone,
-				summary: `Cancellation alert · Desk ${found.seat_id} · ${found.member_name}`,
-				status: 'ready'
-			});
-			addLog({
-				channel: 'sms',
-				recipient: found.member_phone,
-				summary: `${site.hallName}: Pass ${code} cancelled by admin`,
-				status: 'ready'
-			});
-		}
-		showToast(`Cancelled ${code}. Desk freed · WhatsApp & SMS logged.`);
-	}
-
-	function createMemberByAdmin(e: SubmitEvent) {
-		e.preventDefault();
-		const nCheck = validateName(mName);
-		const pCheck = validatePhone(mPhone);
-		if (!nCheck.ok || !pCheck.ok) {
-			adminError = nCheck.error || pCheck.error || 'Invalid member details.';
-			return;
-		}
-		if (users.some((u) => u.phone === pCheck.normalized)) {
-			adminError = 'A member with this phone already exists.';
-			return;
-		}
-		const pw = mPw.trim() || `Shb${Math.floor(10000 + Math.random() * 89999)}`;
-		const created: UserRecord = {
-			name: nCheck.cleaned,
-			phone: pCheck.normalized,
-			email: mEmail.trim(),
-			notes: mNotes.trim(),
-			password: pw,
-			role: 'member',
-			created_at: todayIso()
-		};
-		persistUsers([...users, created]);
-		addLog({
-			channel: 'whatsapp',
-			recipient: pCheck.normalized,
-			summary: `Welcome message to ${nCheck.cleaned}`,
-			status: 'ready'
-		});
-		mName = '';
-		mPhone = '';
-		mEmail = '';
-		mNotes = '';
-		mPw = '';
-		showAddMember = false;
-		showToast(`Registered ${created.name} (Pass: ${pw}).`);
-	}
-
-	function saveMemberEdit(e: SubmitEvent) {
-		e.preventDefault();
-		if (!editingPhone) return;
-		const nCheck = validateName(editMName);
-		if (!nCheck.ok) {
-			adminError = nCheck.error || 'Invalid name.';
-			return;
-		}
-		persistUsers(
-			users.map((u) =>
-				u.phone === editingPhone
-					? { ...u, name: nCheck.cleaned, email: editMEmail.trim(), notes: editMNotes.trim() }
-					: u
-			)
-		);
-		editingPhone = null;
-		showToast('Updated member details.');
-	}
-
-	function saveRatesFromAdmin(e: SubmitEvent) {
-		e.preventDefault();
-		persistSite({ ...site, ratesJson: JSON.stringify(rateDraft) });
-		showToast('Live rates updated across homepage & booking checkout!');
-	}
-
-	function runExpiryAlertsNow() {
-		let sent = 0;
-		const stamp = todayIso();
-		const next = bookings.map((b) => {
-			if (
-				b.status !== 'cancelled' &&
-				!b.expiry_alert_sent_at &&
-				expiringBookings.some((x) => x.booking_code === b.booking_code)
-			) {
-				sent++;
-				addLog({
-					channel: 'whatsapp',
-					recipient: b.member_phone,
-					summary: `Expiry reminder · Desk ${b.seat_id} · ends ${b.end_date}`,
-					status: 'ready'
-				});
-				addLog({
-					channel: 'sms',
-					recipient: b.member_phone,
-					summary: `${site.hallName}: Pass ${b.booking_code} expires ${b.end_date}`,
-					status: 'ready'
-				});
-				return { ...b, expiry_alert_sent_at: stamp };
-			}
-			return b;
-		});
-		persistBookings(next);
-		showToast(`Expiry alerts processed: ${sent} sent.`);
-	}
-
-	function downloadLogbookCsv() {
-		const header = ['Pass Code', 'Member', 'Phone', 'Seat', 'Shift', 'Plan', 'Start', 'End', 'INR', 'Status', 'Checked In'];
-		const rows = logbookEntries.map((b) =>
-			[
-				b.booking_code,
-				b.member_name,
-				b.member_phone,
-				b.seat_id,
-				b.shift,
-				b.plan_type,
-				b.start_date,
-				b.end_date,
-				String(b.amount_inr),
-				b.status,
-				b.checked_in_at ?? ''
-			]
-				.map((v) => `"${String(v).replace(/"/g, '""')}"`)
-				.join(',')
-		);
-		const blob = new Blob([[header.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `study-hall-logbook-${todayIso()}.csv`;
-		a.click();
-		URL.revokeObjectURL(url);
-	}
-
-	function logout() {
-		currentUser = null;
-		localStorage.removeItem(LS_SESSION);
-	}
+	onDestroy(() => {
+		if (pollTimer) clearInterval(pollTimer);
+		if (seatTimer) clearInterval(seatTimer);
+	});
 </script>
 
+<svelte:head>
+	<title>{hallName} — {hallTagline}</title>
+</svelte:head>
+
 <div
-	data-theme={site.colorProfile}
+	data-theme={activeTheme}
 	class="flex min-h-screen flex-col transition-colors duration-500"
 	style="background-color: var(--th-bg); color: var(--th-ink);"
 >
-	{#if site.bannerEnabled && site.bannerText}
-		<div
-			transition:slide={{ duration: 200 }}
-			class="px-4 py-2 text-center text-xs font-bold tracking-wide"
-			style="background-color: var(--th-accent); color: var(--th-accent-ink);"
-		>
-			<span class="inline-flex items-center gap-2">
-				<Megaphone class="h-3.5 w-3.5 shrink-0" />
-				<span>{site.bannerText}</span>
-			</span>
+	{#if banner.enabled && banner.text}
+		<div transition:slide class="px-4 py-2 text-center text-xs font-bold tracking-wide" style="background-color: var(--th-accent); color: var(--th-accent-ink);">
+			<span class="inline-flex items-center gap-2"><Megaphone class="h-3.5 w-3.5" /><span>{banner.text}</span></span>
 		</div>
 	{/if}
 
-	<header
-		class="sticky top-0 z-40 border-b backdrop-blur-xl transition-colors duration-300"
-		style="background-color: var(--th-header); border-color: var(--th-border);"
-	>
+	<header class="sticky top-0 z-40 border-b backdrop-blur-xl" style="background-color: var(--th-header); border-color: var(--th-border);">
 		<div class="mx-auto flex max-w-[1440px] items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
 			<button type="button" onclick={() => go('home')} class="group flex items-center gap-3 text-left">
-				<div
-					class="relative flex h-10 w-10 items-center justify-center rounded-xl shadow-sm ring-1 ring-black/10 transition-transform group-hover:scale-105"
-					style="background-color: var(--th-primary); color: var(--th-primary-ink);"
-				>
+				<div class="relative flex h-10 w-10 items-center justify-center rounded-xl shadow-sm" style="background-color: var(--th-primary); color: var(--th-primary-ink);">
 					<BookOpen class="h-5 w-5" />
-					<span
-						class="absolute -top-1 -right-1 h-3 w-3 rounded-full border-2 border-white"
-						style="background-color: var(--th-accent);"
-					></span>
+					<span class="absolute -top-1 -right-1 h-3 w-3 rounded-full border-2 border-white {serverOnline === 'online' ? 'bg-emerald-500' : serverOnline === 'checking' ? 'bg-amber-400 animate-pulse' : 'bg-rose-500'}"></span>
 				</div>
 				<div>
-					<div class="font-serif text-lg font-bold sm:text-xl">{site.hallName}</div>
-					<div class="hidden text-[10px] font-semibold tracking-widest uppercase sm:block" style="color: var(--th-muted);">
-						{site.hallTagline}
-					</div>
+					<div class="font-serif text-lg font-bold tracking-tight sm:text-xl">{hallName}</div>
+					<div class="hidden text-[10px] font-semibold tracking-widest uppercase sm:block" style="color: var(--th-muted);">{hallTagline}</div>
 				</div>
 			</button>
 
 			<nav class="hidden items-center gap-1.5 md:flex">
-				<button type="button" onclick={() => go('home')} class="rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'home' ? 'th-muted-box border' : 'opacity-80 hover:opacity-100'}">
-					Home
-				</button>
-				{#if hasAdmin}
-					<button type="button" onclick={() => go('book')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'book' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
-						<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
-						<span>Book a Seat</span>
-					</button>
-					<button type="button" onclick={() => go('user')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'user' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
-						{#if currentUser && currentUser.role !== 'admin'}
+				{#if !hasAdmin}
+					<button type="button" onclick={() => go('home')} class="th-muted-box rounded-xl border px-3.5 py-2 text-sm font-bold">Initial Setup</button>
+				{:else}
+					<button type="button" onclick={() => go('home')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'home' || route === 'user' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
+						{#if user && user.role !== 'admin'}
 							<Ticket class="h-4 w-4" style="color: var(--th-accent);" />
-							<span>My Passes ({currentUser.name.split(' ')[0]})</span>
+							<span>My Passes ({user.name.split(' ')[0]})</span>
+						{:else if user?.role === 'admin'}
+							<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>Home</span>
 						{:else}
 							<UserCheck class="h-4 w-4" style="color: var(--th-accent);" />
 							<span>Sign Up / Login</span>
 						{/if}
 					</button>
+					{#if user}
+						<button type="button" onclick={() => go('book')} class="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition {route === 'book' ? 'th-muted-box border font-bold' : 'opacity-85 hover:opacity-100'}">
+							<LayoutGrid class="h-4 w-4" style="color: var(--th-accent);" />
+							<span>Book a Seat</span>
+						</button>
+					{/if}
 				{/if}
 				{#if isAdmin}
 					<button type="button" onclick={() => go('admin')} class="th-btn-primary ml-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold shadow-sm">
@@ -1358,10 +1063,10 @@
 						<span>Admin Console</span>
 					</button>
 				{/if}
-				{#if currentUser}
-					<button type="button" onclick={logout} class="th-muted-box ml-1 inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold">
+				{#if user}
+					<button type="button" onclick={handleLogout} class="th-muted-box ml-1 inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold">
 						<LogOut class="h-3.5 w-3.5" />
-						<span>Sign Out</span>
+						<span class="hidden lg:inline">Sign Out</span>
 					</button>
 				{/if}
 			</nav>
@@ -1374,13 +1079,17 @@
 		{#if mobileMenuOpen}
 			<div transition:slide={{ duration: 180 }} class="th-card border-t px-4 py-3 md:hidden">
 				<div class="flex flex-col gap-1.5">
-					<button type="button" onclick={() => go('home')} class="rounded-xl px-3 py-2 text-left text-sm font-semibold">Home</button>
-					{#if hasAdmin}
-						<button type="button" onclick={() => go('book')} class="th-muted-box rounded-xl border px-3 py-2 text-left text-sm font-bold" style="color: var(--th-accent);">Book a Seat (135 Desks)</button>
-						<button type="button" onclick={() => go('user')} class="rounded-xl px-3 py-2 text-left text-sm font-semibold">Sign Up / Login &amp; Passes</button>
+					<button type="button" onclick={() => go('home')} class="rounded-xl px-3 py-2.5 text-left text-sm font-semibold">
+						{!hasAdmin ? 'Initial Setup' : user && user.role !== 'admin' ? `My Passes (${user.name})` : 'Sign Up / Login'}
+					</button>
+					{#if hasAdmin && user}
+						<button type="button" onclick={() => go('book')} class="th-muted-box rounded-xl border px-3 py-2.5 text-left text-sm font-bold" style="color: var(--th-accent);">Book a Seat (135 Desks)</button>
 					{/if}
 					{#if isAdmin}
-						<button type="button" onclick={() => go('admin')} class="th-btn-primary rounded-xl px-3 py-2 text-left text-sm font-semibold">Admin Console</button>
+						<button type="button" onclick={() => go('admin')} class="th-btn-primary rounded-xl px-3 py-2.5 text-left text-sm font-semibold">Admin Console</button>
+					{/if}
+					{#if user}
+						<button type="button" onclick={handleLogout} class="th-muted-box rounded-xl border px-3 py-2 text-left text-sm font-semibold">Sign Out ({user.name})</button>
 					{/if}
 				</div>
 			</div>
@@ -1388,911 +1097,709 @@
 	</header>
 
 	<main class="flex-1">
-		{#key route}
-			<div in:fly={{ y: 10, duration: 220, delay: 20 }}>
-				{#if route === 'home'}
-					<!-- THE LIVING READING ROOM -->
-					<section
-						class="relative overflow-hidden border-b transition-colors duration-700"
-						style={isNightHero
-							? 'border-color: rgba(255,255,255,0.12); background-color: #0A1614; color: #FAF8F5;'
-							: 'border-color: var(--th-border); background-color: var(--th-bg); color: var(--th-ink);'}
-					>
-						<div
-							class="pointer-events-none absolute inset-0"
-							style="background-image: radial-gradient({isNightHero ? 'rgba(255,255,255,0.14)' : 'var(--th-dot)'} 1px, transparent 1px); background-size: 22px 22px;"
-						></div>
-						<div
-							class="pointer-events-none absolute inset-0"
-							style="background: radial-gradient(ellipse at top right, {isNightHero ? 'rgba(200,109,59,0.22)' : 'var(--th-glow)'}, transparent 58%);"
-						></div>
-
-						<div class="relative mx-auto max-w-[1440px] px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
-							<div class="grid gap-8 lg:grid-cols-12 lg:items-start">
-								<div class="lg:col-span-6">
-									<div class="flex flex-wrap items-center justify-between gap-2">
-										<div
-											class="inline-flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold"
-											style={isNightHero
-												? 'border-color: rgba(255,255,255,0.16); background: rgba(255,255,255,0.08); color: #6ee7b7;'
-												: 'border-color: var(--th-border); background: var(--th-surface); color: var(--th-ink);'}
-										>
-											<span class="relative flex h-2 w-2">
-												<span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75"></span>
-												<span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-500"></span>
-											</span>
-											<span class="font-mono font-bold">{clockLabel}</span>
-											<span class="opacity-40">·</span>
-											<span><strong>{openCount}</strong> / 135 Desks Open ({occupancyPct}% filled)</span>
-										</div>
-
-										<button
-											type="button"
-											onclick={() => (ambienceOverride = isNightHero ? 'theme' : 'night')}
-											class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[10px] font-bold uppercase"
-											style={isNightHero
-												? 'border-color: rgba(255,255,255,0.16); background: rgba(255,255,255,0.08); color: #F3B082;'
-												: 'border-color: var(--th-border); background: var(--th-surface); color: var(--th-muted);'}
-										>
-											<Sun class="h-3 w-3" />
-											<span>{isNightHero ? 'Theme View' : 'Owl Night View'}</span>
-										</button>
-									</div>
-
-									<h1 class="mt-5 font-serif text-4xl leading-[1.06] font-bold tracking-tight sm:text-5xl lg:text-[3.4rem]">
-										{sessionHeadline}<br />
-										<span style="color: {isNightHero ? '#F0A97A' : 'var(--th-accent)'};">Pick Your Desk Live.</span>
-									</h1>
-
-									<p class="mt-3.5 max-w-xl text-sm leading-relaxed sm:text-base" style="color: {isNightHero ? '#d6d3d1' : 'var(--th-muted)'};">
-										33'-9" × 50'-6" climate-controlled reading hall with <strong>135 numbered desks</strong>.
-										Tap any lit-lamp desk on the blueprint to reserve and receive an instant <strong>WhatsApp Barcode Entry Pass</strong>.
-									</p>
-
-									<!-- Live Shift Timeline -->
-									<div
-										class="mt-6 rounded-2xl border p-4"
-										style={isNightHero
-											? 'border-color: rgba(255,255,255,0.15); background: rgba(255,255,255,0.06);'
-											: 'border-color: var(--th-border); background: var(--th-surface);'}
-									>
-										<div class="flex items-center justify-between text-[11px]">
-											<span class="inline-flex items-center gap-1.5 font-mono font-bold tracking-wider uppercase" style="color: {isNightHero ? '#F0A97A' : 'var(--th-accent)'};">
-												<Clock class="h-3.5 w-3.5" />
-												Live Shift Timeline
-											</span>
-											<span class="font-mono text-[11px] opacity-70">{isOwlClock ? 'Now: Owl Window' : `Hall Day · ${clockLabel}`}</span>
-										</div>
-
-										<div class="mt-3 grid grid-cols-2 gap-1 rounded-xl p-1" style="background: {isNightHero ? 'rgba(0,0,0,0.35)' : 'var(--th-surface-muted)'};">
-											<button type="button" onclick={() => (selectedShift = 'morning')} class="rounded-lg px-3 py-2 text-left transition {selectedShift === 'morning' ? 'th-btn-primary shadow-xs' : 'opacity-80'}">
-												<div class="flex items-center justify-between text-[11px] font-bold">
-													<span>06:00–14:00 Morning</span>
-													<span class="font-mono text-emerald-500">{perShift.morning} open</span>
-												</div>
-											</button>
-											<button type="button" onclick={() => (selectedShift = 'evening')} class="rounded-lg px-3 py-2 text-left transition {selectedShift === 'evening' ? 'th-btn-primary shadow-xs' : 'opacity-80'}">
-												<div class="flex items-center justify-between text-[11px] font-bold">
-													<span>14:00–22:00 Evening</span>
-													<span class="font-mono text-emerald-500">{perShift.evening} open</span>
-												</div>
-											</button>
-										</div>
-
-										{#if !isOwlClock}
-											<div class="pointer-events-none relative mt-1.5 h-2 rounded-full" style="background: {isNightHero ? 'rgba(255,255,255,0.12)' : 'var(--th-surface-muted)'};">
-												<div class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-[#C86D3B]" style="width: {timelinePct}%"></div>
-												<span class="absolute -top-0.5 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-white" style="left: {timelinePct}%; background-color: var(--th-accent);"></span>
-											</div>
-										{/if}
-
-										<div class="mt-2 grid grid-cols-2 gap-1.5">
-											<button type="button" onclick={() => (selectedShift = 'fullday')} class="flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold" style={selectedShift === 'fullday' ? 'border-color: var(--th-accent); background-color: var(--th-accent); color: var(--th-accent-ink);' : isNightHero ? 'border-color: rgba(255,255,255,0.12); background: rgba(255,255,255,0.05);' : 'border-color: var(--th-border); background: var(--th-surface-muted);'}>
-												<span>Full Day (06–22)</span>
-												<span class="font-mono text-[11px] font-bold">{perShift.fullday} open</span>
-											</button>
-											<button type="button" onclick={() => (selectedShift = '24x7')} class="flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold" style={selectedShift === '24x7' ? 'border-color: var(--th-accent); background-color: var(--th-accent); color: var(--th-accent-ink);' : isNightHero ? 'border-color: rgba(255,255,255,0.12); background: rgba(255,255,255,0.05);' : 'border-color: var(--th-border); background: var(--th-surface-muted);'}>
-												<span>24×7 Owl Pass</span>
-												<span class="font-mono text-[11px] font-bold">{perShift['24x7']} open</span>
-											</button>
-										</div>
-									</div>
-
-									<!-- Ticket Stub Estimator -->
-									<div class="relative mt-5 rounded-2xl border" style={isNightHero ? 'border-color: rgba(255,255,255,0.15); background: #0F1F1C; color: #FFFFFF;' : 'border-color: var(--th-border); background: var(--th-surface); color: var(--th-ink);'}>
-										<div class="flex flex-wrap items-center justify-between gap-2 px-5 pt-4 pb-3">
-											<div>
-												<div class="font-mono text-[10px] font-bold tracking-widest uppercase" style="color: {isNightHero ? '#F0A97A' : 'var(--th-accent)'};">Desk Pass Ticket Stub</div>
-												<div class="mt-0.5 font-serif text-lg font-bold">{selectedShiftObj.label}</div>
-											</div>
-											<div class="text-right">
-												<div class="font-mono text-2xl font-bold">₹{previewPrice}</div>
-												<div class="font-mono text-[10px] opacity-65">{selectedShiftObj.timing}</div>
-											</div>
-										</div>
-										<div class="relative flex items-center px-3">
-											<span class="-ml-5 h-4 w-4 rounded-full border" style={isNightHero ? 'border-color: rgba(255,255,255,0.15); background: #0A1614;' : 'border-color: var(--th-border); background: var(--th-bg);'}></span>
-											<div class="mx-2 flex-1 border-t-2 border-dashed" style="border-color: {isNightHero ? 'rgba(255,255,255,0.15)' : 'var(--th-border)'};"></div>
-											<span class="-mr-5 h-4 w-4 rounded-full border" style={isNightHero ? 'border-color: rgba(255,255,255,0.15); background: #0A1614;' : 'border-color: var(--th-border); background: var(--th-bg);'}></span>
-										</div>
-										<div class="flex flex-col gap-3 px-5 pt-3 pb-4 sm:flex-row sm:items-center sm:justify-between">
-											<div class="inline-flex rounded-xl p-1" style="background: {isNightHero ? 'rgba(0,0,0,0.35)' : 'var(--th-surface-muted)'};">
-												{#each PLANS as p}
-													<button type="button" onclick={() => (selectedPlan = p.id)} class="rounded-lg px-3 py-1.5 font-mono text-[11px] font-bold {selectedPlan === p.id ? 'th-btn-primary shadow-xs' : 'opacity-70'}">{p.id.toUpperCase()}</button>
-												{/each}
-											</div>
-											<button type="button" onclick={() => go('book')} class="th-btn-accent inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold shadow-sm">
-												<span>Reserve for ₹{previewPrice}</span>
-												<ArrowRight class="h-4 w-4" />
-											</button>
-										</div>
-									</div>
-								</div>
-
-								<div class="lg:col-span-6">
-									<div class="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs" style="color: {isNightHero ? '#d6d3d1' : 'var(--th-muted)'};">
-										<span class="inline-flex items-center gap-2 font-mono text-[11px] font-bold uppercase">
-											<span class="h-2 w-2 rounded-full bg-emerald-500"></span>
-											<span>Live Floor · {selectedShiftObj.label}</span>
-										</span>
-										<button type="button" onclick={() => go('book')} class="inline-flex items-center gap-1 font-bold underline">
-											<span>Tap any desk to book</span>
-											<ArrowRight class="h-3.5 w-3.5" />
-										</button>
-									</div>
-									<div class="rounded-3xl shadow-xl ring-1 ring-black/10">
-										<FloorPlan readOnly={true} seats={liveSeats} onSelect={(s) => { selectedSeat = s; go('book'); }} />
-									</div>
+		{#if serverOnline === 'offline'}
+			<div class="mx-auto max-w-xl px-4 py-14">
+				<div class="th-card rounded-3xl border p-6 shadow-sm space-y-4">
+					<div class="inline-flex items-center gap-2 rounded-full bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-600">
+						<Server class="h-3.5 w-3.5" /> Live Backend Offline
+					</div>
+					<h1 class="font-serif text-2xl font-bold">Connect to Study Hall Server</h1>
+					<p class="text-xs" style="color: var(--th-muted);">{serverError}</p>
+					<div class="flex gap-2">
+						<input type="url" bind:value={apiBaseDraft} placeholder="https://your-server-url" class="th-input flex-1 rounded-xl border px-3 py-2 font-mono text-xs" />
+						<button type="button" onclick={saveServerUrl} class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold">Connect</button>
+					</div>
+					<button type="button" onclick={() => { apiBaseDraft = 'https://juthi.tailf4e26d.ts.net:10000'; saveServerUrl(); }} class="text-xs font-semibold underline" style="color: var(--th-accent);">
+						Reset to default live server
+					</button>
+				</div>
+			</div>
+		{:else if serverOnline === 'checking'}
+			<div class="mx-auto max-w-md px-4 py-20 text-center text-sm font-semibold opacity-70">
+				Connecting to live Study Hall server...
+			</div>
+		{:else if route === 'home' || route === 'user'}
+			{#if !hasAdmin}
+				<!-- Initial Admin Setup -->
+				<div class="mx-auto max-w-[1360px] px-4 py-10 sm:px-6 lg:px-8" in:fly={{ y: 10, duration: 240 }}>
+					<div class="grid gap-8 lg:grid-cols-12 lg:items-start">
+						<div class="space-y-6 lg:col-span-7">
+							<div class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold uppercase" style="border-color: var(--th-border); color: var(--th-accent);">
+								<Sparkles class="h-3.5 w-3.5" /> Launch Your Study Hall
+							</div>
+							<h1 class="font-serif text-3xl font-bold sm:text-5xl">Design your hall look,<br />then claim your control panel.</h1>
+							<div class="overflow-hidden rounded-3xl border shadow-xl" style="background-color: {selectedSetupTheme.swatches[0]}; color: {selectedSetupTheme.swatches[1]}; border-color: var(--th-border);">
+								<div class="p-6 sm:p-8">
+									<div class="font-serif text-2xl font-bold">{setupHallName || 'Your Study Hall'}</div>
+									<div class="mt-2 text-xs opacity-75">{setupHallTagline} · {setupHallAddress}</div>
 								</div>
 							</div>
-						</div>
-					</section>
-
-					<!-- Hall Ledger + Zone Bars -->
-					<section class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
-						<div class="th-card rounded-3xl border p-5 shadow-2xs sm:p-6">
-							<div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3.5" style="border-color: var(--th-border);">
-								<div class="font-mono text-[11px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">Hall Ledger · {site.hallName} Specs</div>
-								<div class="font-mono text-[11px]" style="color: var(--th-muted);">PAX-135 · 33'-9" × 50'-6" · 3'-3" CORRIDORS</div>
-							</div>
-							<div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-								{#each zoneStats as z}
-									<button type="button" onclick={() => go('book')} class="th-muted-box th-card-hover block rounded-2xl border p-3.5 text-left">
-										<div class="flex items-center justify-between text-xs font-bold">
-											<span class="truncate">{z.label}</span>
-											<span class="font-mono text-[11px] text-emerald-600">{z.open}/{z.total}</span>
-										</div>
-										<div class="mt-2 h-2 overflow-hidden rounded-full bg-black/10">
-											<div class="h-full rounded-full bg-emerald-500 transition-all duration-700" style="width: {z.openPct}%"></div>
-										</div>
+							<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+								{#each themeProfiles as tp}
+									<button type="button" onclick={() => (setupTheme = tp.id)} class="th-card rounded-2xl border p-3 text-left {setupTheme === tp.id ? 'ring-2' : ''}" style={setupTheme === tp.id ? `--tw-ring-color: var(--th-accent);` : ''}>
+										<div class="flex gap-1">{#each tp.swatches as sw}<span class="h-4 w-4 rounded-full border border-black/15" style="background:{sw};"></span>{/each}</div>
+										<div class="mt-2 text-xs font-bold">{tp.label}</div>
 									</button>
 								{/each}
 							</div>
-							<div class="mt-5 grid gap-4 border-t pt-5 sm:grid-cols-2 lg:grid-cols-4" style="border-color: var(--th-border);">
-								<div class="flex items-start gap-3">
-									<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600"><Users class="h-4 w-4" /></div>
-									<div><div class="text-xs font-bold">135 Numbered Desks</div><div class="mt-0.5 text-[11px]" style="color: var(--th-muted);">Lit amber lamp = open desk; hatched = booked.</div></div>
-								</div>
-								<div class="flex items-start gap-3">
-									<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/15" style="color: var(--th-accent);"><Zap class="h-4 w-4" /></div>
-									<div><div class="text-xs font-bold">Power + Fiber Wi-Fi</div><div class="mt-0.5 text-[11px]" style="color: var(--th-muted);">Individual desk socket and quiet cooling.</div></div>
-								</div>
-								<div class="flex items-start gap-3">
-									<div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-600"><Building2 class="h-4 w-4" /></div>
-									<div><div class="text-xs font-bold">Reception &amp; Lift</div><div class="mt-0.5 text-[11px]" style="color: var(--th-muted);">12'-9" × 12'-0" lounge &amp; instant scan-in.</div></div>
-								</div>
-								<div class="flex items-start gap-3">
-									<div class="th-muted-box flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"><ShieldCheck class="h-4 w-4" style="color: var(--th-accent);" /></div>
-									<div><div class="text-xs font-bold">WhatsApp + SMS Lifecycle</div><div class="mt-0.5 text-[11px]" style="color: var(--th-muted);">Barcode pass, check-in, expiry &amp; cancel alerts.</div></div>
-								</div>
-							</div>
 						</div>
-					</section>
-
-				{:else if route === 'book'}
-					<!-- LIVE HALL BOOKING -->
-					<div class="mx-auto max-w-[1440px] px-4 py-7 pb-24 sm:px-6 lg:px-8 lg:pb-7">
-						{#if site.bookingsPaused}
-							<div class="mb-5 flex items-center gap-3 rounded-2xl border border-rose-300/60 bg-rose-500/10 p-4 text-xs font-semibold text-rose-700">
-								<PauseCircle class="h-5 w-5 shrink-0" />
-								<span>Online reservations are temporarily paused by the Hall Administrator.</span>
-							</div>
-						{/if}
-
-						<div class="th-card mb-6 flex flex-col gap-5 rounded-3xl border p-5 shadow-2xs lg:flex-row lg:items-end lg:justify-between">
-							<div>
-								<div class="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-700">
-									<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-									<span>{openCount} / 135 STUDY DESKS OPEN</span>
-								</div>
-								<h1 class="mt-2 font-serif text-2xl font-bold sm:text-3xl">Reserve Your Study Hall Desk</h1>
-								<p class="mt-0.5 text-xs" style="color: var(--th-muted);">Tap any lit-lamp desk (#1–#135) on the Study Hall layout to reserve.</p>
-							</div>
-
-							<div class="grid gap-3 sm:grid-cols-3">
-								<label class="block">
-									<span class="mb-1 block text-[11px] font-bold uppercase" style="color: var(--th-muted);">Start Date</span>
-									<input type="date" min={todayIso()} bind:value={selectedDate} class="th-input w-full rounded-xl border px-3 py-2 text-sm font-semibold" />
-									<span class="mt-1.5 flex gap-1.5">
-										<button type="button" onclick={() => (selectedDate = todayIso())} class="rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition {selectedDate === todayIso() ? 'border-[#0F1F1C] bg-[#0F1F1C] text-white' : 'border-stone-200 bg-white text-stone-600'}">Today</button>
-										<button type="button" onclick={() => (selectedDate = addDaysIso(todayIso(), 2))} class="rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition {selectedDate === addDaysIso(todayIso(), 2) ? 'border-[#0F1F1C] bg-[#0F1F1C] text-white' : 'border-stone-200 bg-white text-stone-600'}">Tomorrow</button>
-									</span>
-								</label>
-								<label class="block">
-									<span class="mb-1 block text-[11px] font-bold uppercase" style="color: var(--th-muted);">Study Shift</span>
-									<select bind:value={selectedShift} class="th-input w-full rounded-xl border px-3 py-2 text-sm font-semibold">
-										{#each activeShifts as shift}<option value={shift.id}>{shift.label} ({shift.timing})</option>{/each}
-									</select>
-								</label>
-								<label class="block">
-									<span class="mb-1 block text-[11px] font-bold uppercase" style="color: var(--th-muted);">Duration</span>
-									<select bind:value={selectedPlan} class="th-input w-full rounded-xl border px-3 py-2 text-sm font-semibold">
-										{#each PLANS as plan}<option value={plan.id}>{plan.label}</option>{/each}
-									</select>
-								</label>
-							</div>
+						<form onsubmit={handleInitialAdminSetup} class="th-card space-y-3.5 rounded-3xl border p-6 shadow-sm lg:col-span-5">
+							<h2 class="font-serif text-2xl font-bold">One-Time Admin Setup</h2>
+							<input type="text" required bind:value={setupHallName} placeholder="Hall Name" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm font-semibold" />
+							<input type="text" bind:value={setupHallTagline} placeholder="Tagline" class="th-input w-full rounded-xl border px-3.5 py-2 text-xs" />
+							<input type="text" bind:value={setupHallAddress} placeholder="Address" class="th-input w-full rounded-xl border px-3.5 py-2 text-xs" />
+							<input type="text" required bind:value={setupName} placeholder="Admin Name" class="th-input w-full rounded-xl border px-3.5 py-2 text-sm" />
+							<input type="tel" required bind:value={setupPhone} placeholder="Admin 10-digit WhatsApp" class="th-input w-full rounded-xl border px-3.5 py-2 font-mono text-sm" />
+							<input type="password" required bind:value={setupPassword} placeholder="Password (8+ chars, A-z, 0-9)" class="th-input w-full rounded-xl border px-3.5 py-2 text-sm" />
+							<input type="password" required bind:value={setupConfirm} placeholder="Confirm password" class="th-input w-full rounded-xl border px-3.5 py-2 text-sm" />
+							{#if setupError}<div class="rounded-xl border border-rose-400/50 bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-600">{setupError}</div>{/if}
+							<button type="submit" disabled={setupLoading} class="th-btn-primary w-full rounded-2xl px-4 py-3 text-sm font-bold">{setupLoading ? 'Launching...' : 'Launch Hall & Open Admin Console'}</button>
+						</form>
+					</div>
+				</div>
+			{:else if user && user.role !== 'admin' && !claimedBooking}
+				<!-- Signed-In Member My Passes -->
+				<div class="mx-auto max-w-[1100px] px-4 py-10 sm:px-6 lg:px-8" in:fly={{ y: 8, duration: 220 }}>
+					<div class="th-card flex flex-col gap-4 rounded-3xl border p-6 sm:flex-row sm:items-center sm:justify-between">
+						<div>
+							<div class="text-[11px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">Member Portal · Live</div>
+							<h1 class="mt-1 font-serif text-3xl font-bold">Welcome, {user.name}</h1>
+							<p class="font-mono text-xs" style="color: var(--th-muted);">{formatDisplayPhone(user.phone)}</p>
 						</div>
-
-						<div class="grid gap-6 lg:grid-cols-12 lg:items-start">
-							<div class="lg:col-span-8">
-								<FloorPlan seats={liveSeats} selectedSeatId={selectedSeat?.id ?? null} onSelect={(s) => { selectedSeat = s; bookingError = ''; }} />
-							</div>
-
-							<div id="pages-checkout" class="lg:col-span-4 lg:sticky lg:top-20">
-								<div class="th-card rounded-3xl border p-6 shadow-sm">
-									<div class="flex items-center justify-between border-b pb-4" style="border-color: var(--th-border);">
-										<div>
-											<div class="text-[11px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">Booking Checkout</div>
-											<h2 class="mt-0.5 font-serif text-xl font-bold">{selectedSeat ? `Desk ${selectedSeat.id}` : 'Pick a Desk'}</h2>
-										</div>
-										<div class="text-right">
-											<div class="font-mono text-2xl font-bold">₹{previewPrice}</div>
-											<div class="text-[10px] font-bold uppercase" style="color: var(--th-muted);">{selectedPlan} PASS</div>
-										</div>
-									</div>
-
-									{#if selectedSeat}
-										<div in:fly={{ y: 6, duration: 180 }} class="mt-4 rounded-2xl border border-emerald-300/60 bg-emerald-500/10 p-3.5 text-xs">
-											<div class="font-bold">{selectedSeat.zoneLabel}</div>
-											<div class="mt-1 flex items-center gap-1.5 text-[11px]" style="color: var(--th-muted);">
-												<Clock class="h-3.5 w-3.5 text-emerald-600" />
-												<span>Valid: {selectedDate} → {computedEndDate}</span>
-											</div>
-										</div>
-									{:else}
-										<div class="th-muted-box mt-4 rounded-2xl border border-dashed p-4 text-center text-xs" style="color: var(--th-muted);">
-											Select an open desk on the map to continue.
-										</div>
-									{/if}
-
-									<form onsubmit={submitBooking} class="mt-4 space-y-4">
-										<label class="block">
-											<span class="mb-1 block text-xs font-bold">Full Name *</span>
-											<input type="text" required bind:value={memberName} placeholder="e.g. Karthikeya Rao" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-											{#if !nameCheck.ok}<span class="mt-1 flex items-center gap-1 text-[11px] text-rose-600"><AlertCircle class="h-3 w-3" /> {nameCheck.error}</span>{/if}
-										</label>
-
-										<label class="block">
-											<span class="mb-1 block text-xs font-bold">Active WhatsApp &amp; SMS Number *</span>
-											<input type="tel" required bind:value={memberPhone} placeholder="10-digit mobile (starts with 6–9)" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
-											{#if !phoneCheck.ok}<span class="mt-1 flex items-center gap-1 text-[11px] text-rose-600"><AlertCircle class="h-3 w-3" /> {phoneCheck.error}</span>{/if}
-										</label>
-
-										{#if !currentUser}
-											<div class="th-muted-box rounded-2xl border p-3.5">
-												<label class="flex cursor-pointer items-center gap-2 text-xs font-semibold">
-													<input type="checkbox" bind:checked={createAccount} class="h-4 w-4 accent-[#0F1F1C]" />
-													<span>Save my Member Account</span>
-												</label>
-												{#if createAccount}
-													<input type="password" required bind:value={accountPassword} placeholder="8+ chars, Upper, Lower, Number" class="th-input mt-2.5 w-full rounded-xl border px-3 py-2 text-xs" />
-												{/if}
-											</div>
-										{/if}
-
-										{#if bookingError}
-											<div class="rounded-xl border border-rose-300/60 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-700">{bookingError}</div>
-										{/if}
-
-										<button type="submit" disabled={!selectedSeat || site.bookingsPaused} class="th-btn-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-bold disabled:opacity-50">
-											<Sparkles class="h-4 w-4" />
-											<span>{site.bookingsPaused ? 'Bookings Paused' : selectedSeat ? `Confirm ${selectedSeat.id} · ₹${previewPrice}` : 'Select a Desk to Book'}</span>
-										</button>
-									</form>
-								</div>
-							</div>
-						</div>
+						<button type="button" onclick={() => go('book')} class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold">
+							<LayoutGrid class="h-4 w-4" /><span>Book a Study Desk</span>
+						</button>
 					</div>
 
-					{#if selectedSeat && !confirmedBooking}
-						<div class="th-card fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-3 border-t px-4 py-3 backdrop-blur-xl lg:hidden">
-							<div class="min-w-0">
-								<div class="truncate text-xs font-bold">Desk {selectedSeat.id} · {selectedSeat.zoneLabel}</div>
-								<div class="font-mono text-[11px] font-bold" style="color: var(--th-accent);">₹{previewPrice} · {selectedPlan} pass</div>
+					<h2 class="mt-8 mb-4 font-serif text-xl font-bold">My Entry Passes</h2>
+					{#if myBookings.length === 0}
+						<div class="th-card rounded-3xl border border-dashed p-10 text-center">
+							<QrCode class="mx-auto h-10 w-10" style="color: var(--th-accent);" />
+							<div class="mt-3 font-serif text-lg font-bold">No active passes yet</div>
+							<button type="button" onclick={() => go('book')} class="th-btn-primary mt-4 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold">Open 135-Desk Map <ArrowRight class="h-3.5 w-3.5" /></button>
+						</div>
+					{:else}
+						<div class="grid gap-5 md:grid-cols-2">
+							{#each myBookings as b (b.booking_code)}
+								<div class="th-card rounded-3xl border p-5">
+									<div class="flex items-start justify-between gap-2">
+										<div>
+											<span class="font-mono text-xs font-bold" style="color: var(--th-accent);">{b.booking_code}</span>
+											<h3 class="mt-0.5 font-serif text-lg font-bold">Desk {b.seat_id}</h3>
+											<p class="text-xs" style="color: var(--th-muted);">{b.shift.toUpperCase()} · {b.plan_type.toUpperCase()} · ₹{b.amount_inr}</p>
+										</div>
+										<div class="flex flex-col items-end gap-1">
+											<span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase {b.status === 'cancelled' ? 'bg-rose-500/15 text-rose-600' : 'bg-emerald-500/15 text-emerald-600'}">{b.status.replace('_', ' ')}</span>
+											<span class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase {b.payment_status === 'paid' ? 'bg-emerald-500/15 text-emerald-600' : b.payment_status === 'partial' ? 'bg-sky-500/15 text-sky-600' : 'bg-amber-500/15 text-amber-600'}">{b.payment_status || 'paid'}{b.payment_mode ? ` · ${b.payment_mode}` : ''}</span>
+										</div>
+									</div>
+									<div class="mt-3 font-mono text-xs">Valid: {b.start_date} → {b.end_date}</div>
+									<div class="mt-3 overflow-hidden rounded-2xl border p-1" style="border-color: var(--th-border);">
+										<img src={apiUrl(`/api/pass/${b.booking_code}?v=${encodeURIComponent(b.end_date)}`, true)} alt={`Pass ${b.booking_code}`} class="h-auto w-full rounded-xl" />
+									</div>
+									{#if b.status !== 'cancelled'}
+										<div class="th-muted-box mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px]">
+											<span class="mr-1 font-bold uppercase" style="color: var(--th-muted);">Renew:</span>
+											{#each [{ id: 'daily', label: '+1d' }, { id: 'weekly', label: '+7d' }, { id: 'monthly', label: '+30d' }] as rp}
+												<button type="button" disabled={renewingCode !== ''} onclick={() => renewMemberBooking(b.booking_code, rp.id as PlanType)} class="th-btn-primary rounded-lg px-2.5 py-1 font-mono text-[10px] font-bold disabled:opacity-50">{renewingCode === `${b.booking_code}:${rp.id}` ? '...' : rp.label}</button>
+											{/each}
+										</div>
+										{#if renewToast[b.booking_code]}
+											<div class="mt-1.5 text-[11px] font-semibold {renewToast[b.booking_code].ok ? 'text-emerald-600' : 'text-rose-600'}">{renewToast[b.booking_code].msg}</div>
+										{/if}
+									{/if}
+									<div class="mt-3 flex gap-2">
+										<a href={`/api/pass/${b.booking_code}`} download={`${b.booking_code}-pass.png`} class="th-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"><Download class="h-3.5 w-3.5" /><span>Download PNG</span></a>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{:else}
+				<!-- Clean Member Sign Up / Login Portal -->
+				<div class="mx-auto max-w-[1040px] px-4 py-12 sm:px-6 lg:px-8" in:fly={{ y: 8, duration: 220 }}>
+					{#if claimedBooking}
+						<div class="th-card mx-auto max-w-xl rounded-3xl border p-7 text-center shadow-lg">
+							<CheckCircle2 class="mx-auto h-10 w-10 text-emerald-600" />
+							<h1 class="mt-3 font-serif text-2xl font-bold">Desk {claimedBooking.seat_id} Claimed!</h1>
+							<p class="font-mono text-xs" style="color: var(--th-muted);">{claimedBooking.booking_code}</p>
+							<img src={apiUrl(`/api/pass/${claimedBooking.booking_code}`, true)} alt="Pass" class="mt-4 h-auto w-full rounded-xl border" />
+							<div class="mt-4 flex justify-center gap-2">
+								<a href={`/api/pass/${claimedBooking.booking_code}`} download={`${claimedBooking.booking_code}-pass.png`} class="th-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"><Download class="h-4 w-4" />Download PNG</a>
+								<button type="button" onclick={() => { claimedBooking = null; loadMyBookings(); }} class="th-muted-box rounded-xl border px-4 py-2 text-xs font-bold">My Passes</button>
 							</div>
-							<button type="button" onclick={() => document.getElementById('pages-checkout')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} class="th-btn-primary shrink-0 rounded-xl px-4 py-2.5 text-xs font-bold">Continue →</button>
+						</div>
+					{:else}
+						<div class="grid gap-10 lg:grid-cols-12 lg:items-center">
+							<div class="lg:col-span-6">
+								<div class="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold uppercase" style="border-color: var(--th-border); color: var(--th-accent);">
+									<span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+									<span>{availableCount} / {SEATS.length} Desks Available · Live</span>
+								</div>
+								<h1 class="mt-4 font-serif text-4xl font-bold sm:text-5xl">{hallName}</h1>
+								<p class="mt-3 text-sm" style="color: var(--th-muted);">{hallTagline}</p>
+								<p class="mt-1 text-xs" style="color: var(--th-muted);">{hallAddress}</p>
+								{#if invite}
+									<div class="th-card mt-6 rounded-2xl border p-4" style="border-color: var(--th-accent);">
+										<div class="flex items-center gap-2 text-xs font-bold uppercase" style="color: var(--th-accent);"><Ticket class="h-4 w-4" />Personal Seat Invitation</div>
+										<div class="mt-1 font-serif text-xl font-bold">Desk {invite.seat_id} · {invite.zone_label}</div>
+										<div class="mt-0.5 font-mono text-xs" style="color: var(--th-muted);">{invite.shift.toUpperCase()} · {invite.plan_type.toUpperCase()} · ₹{invite.amount_inr} · {invite.start_date} → {invite.end_date}</div>
+									</div>
+								{:else}
+									<div class="th-muted-box mt-6 inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold" style="color: var(--th-muted);">
+										<LayoutGrid class="h-4 w-4 shrink-0" style="color: var(--th-accent);" />
+										<span>Sign up or log in to browse the live 135-desk map and book your seat.</span>
+									</div>
+								{/if}
+							</div>
+
+							<div class="th-card rounded-3xl border p-6 shadow-sm sm:p-8 lg:col-span-6">
+								<div class="th-muted-box flex gap-1 rounded-2xl border p-1">
+									<button type="button" onclick={() => { authMode = 'signup'; uError = ''; }} class="flex-1 rounded-xl py-2.5 text-xs font-bold {authMode === 'signup' ? 'th-btn-primary' : 'opacity-70'}">User Sign Up</button>
+									<button type="button" onclick={() => { authMode = 'login'; uError = ''; }} class="flex-1 rounded-xl py-2.5 text-xs font-bold {authMode === 'login' ? 'th-btn-primary' : 'opacity-70'}">User Login</button>
+								</div>
+								<h2 class="mt-5 font-serif text-2xl font-bold">{authMode === 'signup' ? 'Create Member Account' : 'Welcome Back'}</h2>
+								<form onsubmit={handleUserAuth} class="mt-4 space-y-3.5">
+									{#if authMode === 'signup'}
+										<input type="text" required bind:value={uName} placeholder="Full Name *" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
+									{/if}
+									<input type="tel" required bind:value={uPhone} placeholder="10-digit WhatsApp mobile *" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
+									{#if authMode === 'signup'}
+										<input type="email" bind:value={uEmail} placeholder="Email (optional)" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
+									{/if}
+									<input type="password" required bind:value={uPassword} placeholder={authMode === 'signup' ? 'Password (8+ chars, A-z, 0-9)' : 'Password'} class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
+									{#if authMode === 'signup'}
+										<input type="password" required bind:value={uConfirm} placeholder="Confirm Password *" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
+									{/if}
+									{#if uError}<div class="rounded-xl border border-rose-400/50 bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-600">{uError}</div>{/if}
+									{#if uSuccess}<div class="rounded-xl border border-emerald-400/50 bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-600">{uSuccess}</div>{/if}
+									<button type="submit" disabled={uLoading} class="th-btn-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold">
+										<UserPlus class="h-4 w-4" />
+										<span>{uLoading ? 'Please wait...' : authMode === 'signup' ? 'Create Account' : 'Sign In'}</span>
+									</button>
+									<p class="pt-1 text-center text-[11px]" style="color: var(--th-muted);">
+										Hall owner? <button type="button" onclick={() => go('admin')} class="font-semibold underline">Open Admin Console →</button>
+									</p>
+								</form>
+							</div>
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+		{:else if route === 'book'}
+			{#if !user}
+				<div class="mx-auto max-w-md px-4 py-16 text-center">
+					<p class="text-sm">Please sign in first to book a study desk.</p>
+					<button type="button" onclick={() => go('home')} class="th-btn-primary mt-4 rounded-xl px-5 py-2.5 text-xs font-bold">Go to Sign Up / Login</button>
+				</div>
+			{:else}
+				<div class="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-8">
+					{#if bookingsPaused}
+						<div class="mb-5 flex items-center gap-3 rounded-2xl border border-rose-400/50 bg-rose-500/10 p-4 text-xs font-semibold text-rose-600">
+							<PauseCircle class="h-5 w-5 shrink-0" /> Online reservations are temporarily paused by the administrator.
 						</div>
 					{/if}
 
-				{:else if route === 'user'}
-					<!-- USER PORTAL -->
-					<div class="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 lg:px-8">
-						{#if currentUser}
-							<div class="th-card mb-6 flex flex-col gap-4 rounded-3xl border p-6 sm:flex-row sm:items-center sm:justify-between">
-								<div>
-									<div class="text-[11px] font-bold uppercase" style="color: var(--th-accent);">Member Account</div>
-									<h1 class="mt-1 font-serif text-2xl font-bold">Welcome, {currentUser.name}</h1>
-									<p class="font-mono text-xs" style="color: var(--th-muted);">{formatDisplayPhone(currentUser.phone)}</p>
-								</div>
-								<button type="button" onclick={() => go('book')} class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold">
-									<Ticket class="h-4 w-4" />
-									<span>Book a Desk</span>
-								</button>
+					<div class="th-card mb-6 flex flex-col gap-4 rounded-3xl border p-5 lg:flex-row lg:items-end lg:justify-between">
+						<div>
+							<div class="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-700">
+								<span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+								<span>{availableCount} / {SEATS.length} STUDY DESKS OPEN · LIVE</span>
 							</div>
+							<h1 class="mt-2 font-serif text-2xl font-bold sm:text-3xl">Reserve Your Study Hall Desk</h1>
+							{#if loadingSeats}<span class="text-xs font-semibold" style="color: var(--th-accent);">Refreshing live occupancy...</span>{/if}
+						</div>
+						<div class="grid gap-3 sm:grid-cols-3">
+							<input type="date" min={todayIso()} bind:value={selectedDate} onchange={refreshAvailability} class="th-input rounded-xl border px-3 py-2 text-sm font-semibold" />
+							<select bind:value={selectedShift} onchange={refreshAvailability} class="th-input rounded-xl border px-3 py-2 text-sm font-semibold">
+								{#each shifts as sh}<option value={sh.id}>{sh.label}</option>{/each}
+							</select>
+							<select bind:value={selectedPlan} class="th-input rounded-xl border px-3 py-2 text-sm font-semibold">
+								{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
+							</select>
+						</div>
+					</div>
 
-							<h2 class="mb-4 font-serif text-xl font-bold">My Seat Passes ({myBookings.length})</h2>
-							{#if myBookings.length === 0}
-								<div class="th-card rounded-3xl border border-dashed p-10 text-center text-xs" style="color: var(--th-muted);">
-									No passes booked under this number yet. Open <strong>Book a Seat</strong> to reserve a desk.
+					<div class="grid gap-6 lg:grid-cols-12 lg:items-start">
+						<div class="lg:col-span-8">
+							<FloorPlan {seats} selectedSeatId={selectedSeat?.id ?? null} onSelect={(s) => { selectedSeat = s; bookingError = ''; }} />
+						</div>
+						<div class="space-y-4 lg:col-span-4 lg:sticky lg:top-20">
+							<div class="th-card rounded-3xl border p-6">
+								<div class="flex items-center justify-between border-b pb-3" style="border-color: var(--th-border);">
+									<div>
+										<div class="text-[11px] font-bold uppercase" style="color: var(--th-accent);">Checkout</div>
+										<h2 class="font-serif text-xl font-bold">{selectedSeat ? `Desk ${selectedSeat.id}` : 'Pick a Desk'}</h2>
+									</div>
+									<div class="text-right">
+										<div class="font-mono text-2xl font-bold">₹{computedPrice}</div>
+										<div class="text-[10px] font-bold uppercase" style="color: var(--th-muted);">{selectedPlan}</div>
+									</div>
 								</div>
-							{:else}
-								<div class="grid gap-4 md:grid-cols-2">
-									{#each myBookings as b}
-										<div class="th-card th-card-hover rounded-3xl border p-5">
-											<div class="flex justify-between">
-												<div>
-													<div class="font-mono text-xs font-bold" style="color: var(--th-accent);">{b.booking_code}</div>
-													<div class="font-serif text-lg font-bold">Desk {b.seat_id} · {b.zone_label}</div>
-													<div class="text-xs" style="color: var(--th-muted);">{b.shift.toUpperCase()} · ₹{b.amount_inr} · {b.start_date} → {b.end_date}</div>
-												</div>
-												<span class="h-fit rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-700 uppercase">{b.status}</span>
-											</div>
-											<div class="mt-4 flex flex-wrap gap-2">
-												<a href={waLink(b)} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white">
-													<ExternalLink class="h-3.5 w-3.5" />
-													<span>Send to WhatsApp</span>
-												</a>
-											</div>
-										</div>
-									{/each}
-								</div>
-							{/if}
-						{:else}
-							<div class="th-card mx-auto max-w-md rounded-3xl border p-6 shadow-sm">
-								<div class="th-muted-box flex gap-1.5 rounded-2xl border p-1">
-									<button type="button" onclick={() => { userMode = 'signup'; userError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {userMode === 'signup' ? 'th-btn-primary' : 'opacity-70'}">Member Sign Up</button>
-									<button type="button" onclick={() => { userMode = 'login'; userError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {userMode === 'login' ? 'th-btn-primary' : 'opacity-70'}">Login</button>
-								</div>
-								<h1 class="mt-5 font-serif text-2xl font-bold">{userMode === 'signup' ? 'Create Member Account' : 'Member Sign In'}</h1>
-								<form onsubmit={handleUserAuth} class="mt-4 space-y-3.5">
-									{#if userMode === 'signup'}
-										<input type="text" required bind:value={uName} placeholder="Full Name" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-										{#if !uNameCheck.ok}<p class="text-[11px] text-rose-600">{uNameCheck.error}</p>{/if}
-									{/if}
-									<input type="tel" required bind:value={uPhone} placeholder="10-digit WhatsApp mobile (6–9...)" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
-									{#if !uPhoneCheck.ok}<p class="text-[11px] text-rose-600">{uPhoneCheck.error}</p>{/if}
-									<input type="password" required bind:value={uPassword} placeholder="Password (8+ chars, Upper, Lower, Number)" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-									{#if userMode === 'signup'}
-										<input type="password" required bind:value={uConfirm} placeholder="Confirm Password" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-										{#if !uPwMatch}<p class="text-[11px] text-rose-600">Passwords do not match.</p>{/if}
-									{/if}
-									{#if userError}<div class="rounded-xl bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-700">{userError}</div>{/if}
-									{#if userSuccess}<div class="rounded-xl bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-700">{userSuccess}</div>{/if}
-									<button type="submit" class="th-btn-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold">
-										<UserPlus class="h-4 w-4" />
-										<span>{userMode === 'signup' ? 'Create Account' : 'Sign In'}</span>
+								{#if selectedSeat}
+									<div class="mt-3 rounded-xl border border-emerald-400/50 bg-emerald-500/10 p-3 text-xs">
+										<strong>{selectedSeat.zoneLabel}</strong>
+										<div class="mt-1 flex items-center gap-1.5 text-[11px]"><Clock class="h-3.5 w-3.5 text-emerald-600" />{selectedDate} → {computedEndDate}</div>
+									</div>
+								{/if}
+								<form onsubmit={submitBooking} class="mt-4 space-y-3">
+									<input type="text" required bind:value={memberName} placeholder="Full Name *" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
+									<input type="tel" required bind:value={memberPhone} placeholder="10-digit WhatsApp mobile *" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
+									<label class="block">
+										<span class="mb-1 block text-xs font-bold">Payment Mode</span>
+										<select bind:value={paymentMode} class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold">
+											<option value="upi">UPI</option>
+											<option value="cash">Cash</option>
+											<option value="online">Online</option>
+										</select>
+										<span class="mt-1 block text-[11px]" style="color: var(--th-muted);">Reception confirms payment on arrival.</span>
+									</label>
+									{#if bookingError}<div class="rounded-xl border border-rose-400/50 bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-600">{bookingError}</div>{/if}
+									<button type="submit" disabled={submittingBooking || !selectedSeat || bookingsPaused} class="th-btn-primary flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold disabled:opacity-50">
+										<Sparkles class="h-4 w-4" />
+										<span>{submittingBooking ? 'Booking...' : selectedSeat ? `Confirm ${selectedSeat.id} · ₹${computedPrice}` : 'Select a Desk'}</span>
 									</button>
 								</form>
 							</div>
+
+							<!-- Join Waitlist -->
+							{#if user.role !== 'admin'}
+								<div class="th-card rounded-3xl border p-5 space-y-3">
+									<div class="font-serif text-base font-bold">Join Waitlist</div>
+									<form onsubmit={joinWaitlist} class="space-y-2.5 text-xs">
+										<select bind:value={wlZone} class="th-input w-full rounded-xl border px-3 py-2 font-semibold">
+											{#each ZONES as z}<option value={z.id}>{z.label}</option>{/each}
+										</select>
+										<div class="grid grid-cols-2 gap-2">
+											<input type="text" bind:value={wlSeatId} placeholder="Seat e.g. S-001 (opt)" class="th-input rounded-xl border px-3 py-2 font-mono" />
+											<input type="date" bind:value={wlStartDate} min={todayIso()} class="th-input rounded-xl border px-3 py-2" />
+										</div>
+										<div class="grid grid-cols-2 gap-2">
+											<select bind:value={wlShift} class="th-input rounded-xl border px-3 py-2 font-semibold">
+												{#each shifts as sh}<option value={sh.id}>{sh.label}</option>{/each}
+											</select>
+											<select bind:value={wlPlan} class="th-input rounded-xl border px-3 py-2 font-semibold">
+												{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
+											</select>
+										</div>
+										{#if wlError}<div class="text-rose-600 font-semibold">{wlError}</div>{/if}
+										{#if wlMsg}<div class="text-emerald-600 font-semibold">{wlMsg}</div>{/if}
+										<button type="submit" disabled={wlBusy} class="th-btn-accent w-full rounded-xl px-4 py-2 font-bold">{wlBusy ? 'Joining...' : 'Notify Me When Open'}</button>
+									</form>
+									{#if myWaitlist.length > 0}
+										<div class="space-y-1.5 border-t pt-2.5 text-[11px]" style="border-color: var(--th-border);">
+											{#each myWaitlist as w}
+												<div class="flex items-center justify-between gap-2">
+													<span class="truncate">{w.seat_id || w.zone} · {w.shift} · {w.status}</span>
+													{#if w.status === 'waiting'}
+														<button type="button" onclick={() => cancelWaitlist(w.id)} class="font-bold text-rose-600 hover:underline">Cancel</button>
+													{/if}
+												</div>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
+						</div>
+					</div>
+				</div>
+			{/if}
+
+		{:else if route === 'admin'}
+			<div class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
+				{#if !isAdmin}
+					<div class="th-card mx-auto max-w-md rounded-3xl border p-6 shadow-sm">
+						<div class="th-muted-box flex gap-1 rounded-2xl border p-1">
+							<button type="button" onclick={() => { adminAuthTab = 'login'; adminAuthError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {adminAuthTab === 'login' ? 'th-btn-primary' : 'opacity-70'}">Sign In</button>
+							<button type="button" onclick={() => { adminAuthTab = 'forgot'; adminAuthError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {adminAuthTab === 'forgot' ? 'th-btn-primary' : 'opacity-70'}">Forgot Password</button>
+							<button type="button" onclick={() => { adminAuthTab = 'resignup'; adminAuthError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {adminAuthTab === 'resignup' ? 'th-btn-primary' : 'opacity-70'}">Re-Signup</button>
+						</div>
+						{#if adminAuthTab === 'login'}
+							<h1 class="mt-4 font-serif text-2xl font-bold">Admin Console Sign In</h1>
+							<form onsubmit={handleAdminLogin} class="mt-4 space-y-3.5">
+								<input type="tel" required bind:value={loginPhone} placeholder="Admin 10-digit phone" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
+								<input type="password" required bind:value={loginPassword} placeholder="Password" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
+								{#if adminAuthError}<div class="rounded-xl border border-rose-400/50 bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-600">{adminAuthError}</div>{/if}
+								<button type="submit" disabled={adminAuthLoading} class="th-btn-primary w-full rounded-2xl px-4 py-3 text-sm font-bold">{adminAuthLoading ? 'Signing in...' : 'Open Admin Console'}</button>
+							</form>
+						{:else if adminAuthTab === 'forgot'}
+							<AdminPasswordReset onBack={() => (adminAuthTab = 'login')} />
+						{:else}
+							<h1 class="mt-4 font-serif text-2xl font-bold">Re-Signup Admin</h1>
+							<form onsubmit={handleResignupAdmin} class="mt-4 space-y-2.5">
+								<input type="tel" required bind:value={resignupCurrentPhone} placeholder="Current Admin phone" class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs" />
+								<input type="password" required bind:value={resignupCurrentPassword} placeholder="Current Admin password" class="th-input w-full rounded-xl border px-3 py-2 text-xs" />
+								<input type="text" required bind:value={resignupName} placeholder="New Admin Name" class="th-input w-full rounded-xl border px-3 py-2 text-xs" />
+								<input type="tel" required bind:value={resignupPhone} placeholder="New Admin WhatsApp phone" class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs" />
+								<input type="password" required bind:value={resignupPassword} placeholder="New Password" class="th-input w-full rounded-xl border px-3 py-2 text-xs" />
+								<input type="password" required bind:value={resignupConfirm} placeholder="Confirm New Password" class="th-input w-full rounded-xl border px-3 py-2 text-xs" />
+								{#if adminAuthError}<div class="text-xs font-semibold text-rose-600">{adminAuthError}</div>{/if}
+								<button type="submit" disabled={adminAuthLoading} class="th-btn-accent w-full rounded-2xl px-4 py-3 text-sm font-bold">Re-Signup Admin</button>
+							</form>
 						{/if}
 					</div>
+				{:else}
+					<!-- FULL AUTHENTICATED ADMIN CONSOLE -->
+					<div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+						<div>
+							<div class="text-[11px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">{hallName} · Live Command Center</div>
+							<h1 class="font-serif text-2xl font-bold sm:text-3xl">Admin, Control &amp; WhatsApp Console</h1>
+						</div>
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold {waStatus.state === 'connected' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-amber-500/15 text-amber-700'}">
+								<span class="h-2 w-2 rounded-full {waStatus.state === 'connected' ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}"></span>
+								WhatsApp: {waStatus.state === 'connected' ? `Connected (${waStatus.connectedPhone})` : waStatus.state.toUpperCase()}
+							</span>
+							<button type="button" onclick={loadDashboard} class="th-card inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-bold">
+								<RefreshCw class="h-3.5 w-3.5 {loadingDashboard ? 'animate-spin' : ''}" /> Refresh
+							</button>
+						</div>
+					</div>
 
-				{:else if route === 'admin'}
-					<!-- ADMIN CONSOLE -->
-					<div class="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-8">
-						{#if !hasAdmin}
-							<div class="th-card mx-auto max-w-md rounded-3xl border p-6 shadow-sm">
-								<div class="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-700">
-									<ShieldCheck class="h-3.5 w-3.5" />
-									<span>ONE-TIME ADMIN SETUP</span>
-								</div>
-								<h1 class="mt-3 font-serif text-2xl font-bold">Register Hall Admin</h1>
-								<form onsubmit={handleAdminSetup} class="mt-4 space-y-3.5">
-									<input type="text" required bind:value={aName} placeholder="Admin Name" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-									<input type="tel" required bind:value={aPhone} placeholder="Admin 10-digit WhatsApp phone" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
-									<input type="password" required bind:value={aPassword} placeholder="8+ chars, Upper, Lower, Number" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-									<input type="password" required bind:value={aConfirm} placeholder="Confirm Password" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-									{#if !aPwMatch}<p class="text-[11px] text-rose-600">Passwords do not match.</p>{/if}
-									{#if adminError}<div class="rounded-xl bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
-									<button type="submit" class="th-btn-primary w-full rounded-2xl px-4 py-3 text-sm font-bold">Complete Admin Setup</button>
-								</form>
+					{#if actionToast}<div transition:slide class="mb-4 rounded-2xl border border-emerald-400/50 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-700">{actionToast}</div>{/if}
+					{#if actionError}<div transition:slide class="mb-4 rounded-2xl border border-rose-400/50 bg-rose-500/15 px-4 py-3 text-xs font-bold text-rose-700">{actionError}</div>{/if}
+
+					<!-- KPI Strip -->
+					<div class="th-card mb-6 grid grid-cols-2 divide-x divide-y overflow-hidden border lg:grid-cols-6 lg:divide-y-0" style="border-color: var(--th-border);">
+						<div class="px-5 py-4" style="border-color: var(--th-border);">
+							<div class="font-mono text-[10px] font-bold uppercase" style="color: var(--th-muted);">Occupied</div>
+							<div class="mt-1 font-mono text-2xl font-bold">{stats.occupiedToday}<span class="text-xs opacity-45">/{stats.totalSeats}</span></div>
+							<div class="mt-2 h-1 overflow-hidden rounded-full bg-black/10"><div class="h-full rounded-full" style="width:{occupancyPct}%; background: var(--th-accent);"></div></div>
+						</div>
+						<div class="px-5 py-4" style="border-color: var(--th-border);">
+							<div class="font-mono text-[10px] font-bold uppercase" style="color: var(--th-muted);">Open Desks</div>
+							<div class="mt-1 font-mono text-2xl font-bold text-emerald-600">{stats.availableToday}</div>
+						</div>
+						<div class="px-5 py-4" style="border-color: var(--th-border);">
+							<div class="font-mono text-[10px] font-bold uppercase" style="color: var(--th-muted);">Revenue</div>
+							<div class="mt-1 font-mono text-2xl font-bold">₹{stats.totalRevenueInr}</div>
+						</div>
+						<button type="button" onclick={() => { activeTab = 'bookings'; bookingFilter = 'dues'; }} class="px-5 py-4 text-left hover:opacity-80" style="border-color: var(--th-border);">
+							<div class="font-mono text-[10px] font-bold uppercase" style="color: var(--th-muted);">Pending Dues</div>
+							<div class="mt-1 font-mono text-xl font-bold text-rose-600">₹{stats.pendingDuesInr}</div>
+							<div class="text-[10px] opacity-70">{stats.pendingDuesCount} unpaid</div>
+						</button>
+						<button type="button" onclick={() => (activeTab = 'members')} class="px-5 py-4 text-left hover:opacity-80" style="border-color: var(--th-border);">
+							<div class="font-mono text-[10px] font-bold uppercase" style="color: var(--th-muted);">Members</div>
+							<div class="mt-1 font-mono text-2xl font-bold">{stats.totalMembersCount}</div>
+						</button>
+						<button type="button" onclick={() => (activeTab = 'alerts')} class="px-5 py-4 text-left hover:opacity-80" style="border-color: var(--th-border);">
+							<div class="font-mono text-[10px] font-bold uppercase" style="color: var(--th-muted);">Expiring</div>
+							<div class="mt-1 font-mono text-2xl font-bold" style="color: var(--th-accent);">{stats.expiringSoonCount}</div>
+						</button>
+					</div>
+
+					<div class="flex flex-col gap-6 lg:flex-row lg:items-start">
+						<aside class="w-full lg:w-56 lg:shrink-0 lg:sticky lg:top-20">
+							<div class="flex flex-wrap gap-1.5 pb-1 lg:flex-col lg:gap-1 lg:pb-0">
+								<div class="hidden px-3 pb-1 font-mono text-[10px] font-bold uppercase lg:block" style="color: var(--th-muted);">Operations</div>
+								<button type="button" onclick={() => (activeTab = 'wiring')} class="th-rail-item {activeTab === 'wiring' ? 'th-rail-item-active' : ''}"><MessageSquare class="h-4 w-4" /><span>WhatsApp &amp; SMS</span></button>
+								<button type="button" onclick={() => (activeTab = 'invites')} class="th-rail-item {activeTab === 'invites' ? 'th-rail-item-active' : ''}"><Link2 class="h-4 w-4" /><span>Invites &amp; URLs</span></button>
+								<button type="button" onclick={() => (activeTab = 'bookings')} class="th-rail-item {activeTab === 'bookings' ? 'th-rail-item-active' : ''}"><ScanBarcode class="h-4 w-4" /><span>Check-In</span><span class="ml-auto font-mono text-[10px] opacity-65">{bookings.length}</span></button>
+								<button type="button" onclick={() => (activeTab = 'members')} class="th-rail-item {activeTab === 'members' ? 'th-rail-item-active' : ''}"><Users class="h-4 w-4" /><span>Members</span><span class="ml-auto font-mono text-[10px] opacity-65">{stats.totalMembersCount}</span></button>
+								<button type="button" onclick={() => (activeTab = 'logbook')} class="th-rail-item {activeTab === 'logbook' ? 'th-rail-item-active' : ''}"><BookOpenCheck class="h-4 w-4" /><span>Logbook</span></button>
+								<button type="button" onclick={() => (activeTab = 'broadcast')} class="th-rail-item {activeTab === 'broadcast' ? 'th-rail-item-active' : ''}"><Megaphone class="h-4 w-4" /><span>Broadcast &amp; Waitlist</span><span class="ml-auto font-mono text-[10px] opacity-65">{stats.waitlistCount}</span></button>
+
+								<div class="hidden px-3 pt-4 pb-1 font-mono text-[10px] font-bold uppercase lg:block" style="color: var(--th-muted);">System</div>
+								<button type="button" onclick={() => (activeTab = 'rates')} class="th-rail-item {activeTab === 'rates' ? 'th-rail-item-active' : ''}"><IndianRupee class="h-4 w-4" /><span>Rates</span></button>
+								<button type="button" onclick={() => (activeTab = 'website')} class="th-rail-item {activeTab === 'website' ? 'th-rail-item-active' : ''}"><Palette class="h-4 w-4" /><span>Site &amp; Theme</span></button>
+								<button type="button" onclick={() => (activeTab = 'alerts')} class="th-rail-item {activeTab === 'alerts' ? 'th-rail-item-active' : ''}"><BellRing class="h-4 w-4" /><span>Expiry Alerts</span><span class="ml-auto font-mono text-[10px] opacity-65">{stats.expiringSoonCount}</span></button>
+								<button type="button" onclick={() => (activeTab = 'system')} class="th-rail-item {activeTab === 'system' ? 'th-rail-item-active' : ''}"><Database class="h-4 w-4" /><span>Backups &amp; Audit</span></button>
+								<button type="button" onclick={() => (activeTab = 'logs')} class="th-rail-item {activeTab === 'logs' ? 'th-rail-item-active' : ''}"><Send class="h-4 w-4" /><span>Outbox</span><span class="ml-auto font-mono text-[10px] opacity-65">{logs.length}</span></button>
 							</div>
-						{:else if !isAdmin}
-							<div class="th-card mx-auto max-w-md rounded-3xl border p-6 shadow-sm">
-								<div class="th-muted-box flex gap-1 rounded-2xl border p-1">
-									<button type="button" onclick={() => { adminAuthTab = 'login'; adminError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {adminAuthTab === 'login' ? 'th-btn-primary' : 'opacity-70'}">Sign In</button>
-									<button type="button" onclick={() => { adminAuthTab = 'forgot'; adminError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {adminAuthTab === 'forgot' ? 'th-btn-primary' : 'opacity-70'}">Forgot Password</button>
-									<button type="button" onclick={() => { adminAuthTab = 'resignup'; adminError = ''; }} class="flex-1 rounded-xl py-2 text-xs font-bold {adminAuthTab === 'resignup' ? 'th-btn-primary' : 'opacity-70'}">Re-Signup</button>
-								</div>
-								{#if adminAuthTab === 'login'}
-									<h1 class="mt-4 font-serif text-2xl font-bold">Admin Sign In</h1>
-									<form onsubmit={handleAdminLogin} class="mt-4 space-y-3.5">
-										<input type="tel" required bind:value={aLoginPhone} placeholder="Admin 10-digit phone" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
-										<input type="password" required bind:value={aLoginPassword} placeholder="Password" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-										{#if adminError}<div class="rounded-xl bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
-										<button type="submit" class="th-btn-primary w-full rounded-2xl px-4 py-3 text-sm font-bold">Open Admin Console</button>
-									</form>
-								{:else if adminAuthTab === 'forgot'}
-									<div class="mt-4 space-y-3">
-										<div class="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase" style="color: var(--th-accent);"><KeyRound class="h-3.5 w-3.5" /> Admin OTP Recovery</div>
-										{#if otpStep === 'request'}
-											<form onsubmit={requestOtpDemo} class="space-y-3">
-												<input type="tel" required bind:value={otpPhone} placeholder="Registered Admin mobile" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
-												{#if adminError}<div class="rounded-xl bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
-												<button type="submit" class="th-btn-accent w-full rounded-2xl px-4 py-3 text-sm font-bold">Send 6-Digit OTP</button>
-											</form>
-										{:else}
-											<form onsubmit={resetPasswordWithOtp} class="space-y-3">
-												{#if generatedOtpDemo}<div class="rounded-xl bg-emerald-500/10 p-2.5 text-xs font-semibold text-emerald-700">OTP dispatched to Outbox (Static Demo OTP: <span class="font-mono font-bold">{generatedOtpDemo}</span>)</div>{/if}
-												<input type="text" required maxlength="6" bind:value={otpCode} placeholder="6-digit OTP" class="th-input w-full rounded-xl border px-3.5 py-2.5 font-mono text-sm" />
-												<input type="password" required bind:value={otpNewPw} placeholder="New Password" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-												<input type="password" required bind:value={otpConfirmPw} placeholder="Confirm New Password" class="th-input w-full rounded-xl border px-3.5 py-2.5 text-sm" />
-												{#if adminError}<div class="rounded-xl bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
-												<button type="submit" class="th-btn-primary w-full rounded-2xl px-4 py-3 text-sm font-bold">Verify OTP &amp; Reset</button>
-											</form>
-										{/if}
-									</div>
-								{:else}
-									<h1 class="mt-4 font-serif text-2xl font-bold">Admin Re-Signup</h1>
-									<form onsubmit={handleAdminResignup} class="mt-4 space-y-3">
-										<input type="tel" required bind:value={aCurPhone} placeholder="Current Admin phone" class="th-input w-full rounded-xl border px-3.5 py-2 font-mono text-xs" />
-										<input type="password" required bind:value={aCurPassword} placeholder="Current Admin password" class="th-input w-full rounded-xl border px-3.5 py-2 text-xs" />
-										<hr style="border-color: var(--th-border);" />
-										<input type="text" required bind:value={aName} placeholder="New Admin Name" class="th-input w-full rounded-xl border px-3.5 py-2 text-xs" />
-										<input type="tel" required bind:value={aPhone} placeholder="New Admin 10-digit WhatsApp phone" class="th-input w-full rounded-xl border px-3.5 py-2 font-mono text-xs" />
-										<input type="password" required bind:value={aPassword} placeholder="New Password (8+ chars, Upper, Lower, Number)" class="th-input w-full rounded-xl border px-3.5 py-2 text-xs" />
-										<input type="password" required bind:value={aConfirm} placeholder="Confirm New Password" class="th-input w-full rounded-xl border px-3.5 py-2 text-xs" />
-										{#if adminError}<div class="rounded-xl bg-rose-500/10 p-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
-										<button type="submit" class="th-btn-accent w-full rounded-2xl px-4 py-3 text-sm font-bold">Re-Signup Admin</button>
-									</form>
-								{/if}
-							</div>
-						{:else}
-							<!-- Minimalist Command Header -->
-							<div class="mb-6 flex flex-wrap items-end justify-between gap-4 border-b pb-5" style="border-color: var(--th-border);">
-								<div>
-									<div class="font-mono text-[10px] font-bold tracking-[0.2em] uppercase" style="color: var(--th-accent);">{site.hallName} · Control Panel</div>
-									<h1 class="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Workspace</h1>
-								</div>
-								<div class="flex items-center gap-2 text-xs font-mono" style="color: var(--th-muted);">
-									<span class="inline-block h-2 w-2 rounded-full bg-emerald-500"></span>
-									<span>{bookings.filter((b) => b.status !== 'cancelled').length} active bookings</span>
-								</div>
-							</div>
+						</aside>
 
-							<!-- Flat Hairline KPI Ledger Strip -->
-							<div class="th-card mb-6 grid grid-cols-2 divide-x divide-y overflow-hidden border sm:grid-cols-4 sm:divide-y-0" style="border-color: var(--th-border);">
-								<div class="px-5 py-4" style="border-color: var(--th-border);">
-									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Capacity</div>
-									<div class="mt-1 font-mono text-2xl font-bold">135</div>
-								</div>
-								<div class="px-5 py-4" style="border-color: var(--th-border);">
-									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Active Passes</div>
-									<div class="mt-1 font-mono text-2xl font-bold text-emerald-600">{bookings.filter((b) => b.status !== 'cancelled').length}</div>
-								</div>
-								<div class="px-5 py-4" style="border-color: var(--th-border);">
-									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Members</div>
-									<div class="mt-1 font-mono text-2xl font-bold">{users.length}</div>
-								</div>
-								<div class="px-5 py-4" style="border-color: var(--th-border);">
-									<div class="font-mono text-[10px] font-bold tracking-wider uppercase" style="color: var(--th-muted);">Expiring</div>
-									<div class="mt-1 font-mono text-2xl font-bold" style="color: var(--th-accent);">{expiringBookings.length}</div>
-								</div>
-							</div>
-
-							{#if adminToast}<div transition:slide class="mb-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-700">{adminToast}</div>{/if}
-							{#if adminError}<div transition:slide class="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700">{adminError}</div>{/if}
-
-							<!-- Split Sidebar Rail + Open Canvas -->
-							<div class="flex flex-col gap-6 lg:flex-row lg:items-start">
-								<aside class="w-full lg:w-56 lg:shrink-0 lg:sticky lg:top-20">
-									<div class="flex flex-wrap gap-1.5 pb-1 lg:flex-col lg:gap-1 lg:pb-0">
-										<div class="hidden px-3 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">Operations</div>
-										<button type="button" onclick={() => (adminTab = 'invites')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'invites' ? 'th-rail-item-active' : ''}"><Link2 class="h-4 w-4 shrink-0" /><span>Invites &amp; URLs</span></button>
-										<button type="button" onclick={() => (adminTab = 'bookings')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'bookings' ? 'th-rail-item-active' : ''}"><ScanBarcode class="h-4 w-4 shrink-0" /><span>Check-In</span><span class="ml-auto font-mono text-[10px] opacity-70">{bookings.length}</span></button>
-										<button type="button" onclick={() => (adminTab = 'members')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'members' ? 'th-rail-item-active' : ''}"><Users class="h-4 w-4 shrink-0" /><span>Members</span><span class="ml-auto font-mono text-[10px] opacity-70">{users.length}</span></button>
-										<button type="button" onclick={() => (adminTab = 'logbook')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'logbook' ? 'th-rail-item-active' : ''}"><BookOpenCheck class="h-4 w-4 shrink-0" /><span>Logbook</span></button>
-										<div class="hidden px-3 pt-4 pb-1 font-mono text-[10px] font-bold tracking-[0.16em] uppercase lg:block" style="color: var(--th-muted);">System</div>
-										<button type="button" onclick={() => (adminTab = 'rates')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'rates' ? 'th-rail-item-active' : ''}"><IndianRupee class="h-4 w-4 shrink-0" /><span>Rates</span></button>
-										<button type="button" onclick={() => (adminTab = 'website')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'website' ? 'th-rail-item-active' : ''}"><Palette class="h-4 w-4 shrink-0" /><span>Site &amp; Theme</span></button>
-										<button type="button" onclick={() => (adminTab = 'alerts')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'alerts' ? 'th-rail-item-active' : ''}"><BellRing class="h-4 w-4 shrink-0" /><span>Expiry</span><span class="ml-auto font-mono text-[10px] opacity-70">{expiringBookings.length}</span></button>
-										<button type="button" onclick={() => (adminTab = 'logs')} class="th-rail-item shrink-0 whitespace-nowrap {adminTab === 'logs' ? 'th-rail-item-active' : ''}"><Send class="h-4 w-4 shrink-0" /><span>Outbox</span><span class="ml-auto font-mono text-[10px] opacity-70">{logs.length}</span></button>
-									</div>
-								</aside>
-
-								<div class="min-w-0 flex-1">
-
-							{#if adminTab === 'invites'}
-								<div class="space-y-6" in:fly={{ y: 8, duration: 200 }}>
-									<div class="grid gap-3 md:grid-cols-3">
-										{#each [
-											{ key: 'public', label: 'Public User Sign-Up URL', hint: 'Share with joinees', url: `${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}#user` },
-											{ key: 'book', label: 'Direct 135-Desk Map URL', hint: 'Self-service booking', url: `${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}#book` },
-											{ key: 'admin', label: 'Private Admin Console URL', hint: 'Bookmark for owner', url: `${typeof window !== 'undefined' ? window.location.origin + window.location.pathname : ''}#admin` }
-										] as link}
-											<div class="th-card rounded-2xl border p-4 shadow-2xs">
-												<div class="text-[10px] font-bold tracking-widest uppercase" style="color: var(--th-accent);">{link.hint}</div>
-												<div class="mt-0.5 text-xs font-bold">{link.label}</div>
-												<div class="mt-1.5 truncate font-mono text-[11px]" style="color: var(--th-muted);">{link.url}</div>
-												<button type="button" onclick={() => copyUrlSpa(link.key, link.url)} class="th-muted-box mt-3 inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold">
-													{#if copiedUrlKey === link.key}<Check class="h-3.5 w-3.5 text-emerald-600" />Copied{:else}<Copy class="h-3.5 w-3.5" />Copy URL{/if}
-												</button>
+						<div class="min-w-0 flex-1">
+							{#if activeTab === 'wiring'}
+								<!-- FULL WHATSAPP & SMS WIRING -->
+								<div class="grid gap-6 lg:grid-cols-12" in:fly={{ y: 8, duration: 220 }}>
+									<div class="space-y-6 lg:col-span-6">
+										<div class="th-card rounded-3xl border p-6 space-y-4">
+											<div class="flex items-start justify-between">
+												<div>
+													<div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[10px] font-bold text-emerald-700 uppercase"><MessageSquare class="h-3.5 w-3.5" />Live WhatsApp Direct Link</div>
+													<h2 class="mt-2 font-serif text-xl font-bold">Connect WhatsApp (Baileys)</h2>
+													<p class="mt-0.5 text-xs" style="color: var(--th-muted);">Link your hall's WhatsApp to auto-send Code128 Barcode Entry Pass PNGs and alerts.</p>
+												</div>
+												{#if waStatus.state === 'connected'}
+													<button type="button" onclick={disconnectWa} disabled={saving} class="inline-flex items-center gap-1 rounded-xl border border-rose-400/50 bg-rose-500/10 px-3 py-1.5 text-xs font-bold text-rose-600"><Unlink class="h-3.5 w-3.5" />Unlink</button>
+												{/if}
 											</div>
-										{/each}
-									</div>
 
-									<div class="th-card rounded-3xl border p-5 sm:p-6">
-										<div class="th-muted-box inline-flex rounded-2xl border p-1">
-											<button type="button" onclick={() => (inviteSubTab = 'invite')} class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold {inviteSubTab === 'invite' ? 'th-btn-primary' : 'opacity-70'}"><Link2 class="h-3.5 w-3.5" />New Joinee Seat Invite</button>
-											<button type="button" onclick={() => (inviteSubTab = 'ongoing')} class="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold {inviteSubTab === 'ongoing' ? 'th-btn-primary' : 'opacity-70'}"><UserPlus class="h-3.5 w-3.5" />Add Old / Ongoing Member</button>
+											{#if waStatus.state === 'connected'}
+												<div class="rounded-2xl border border-emerald-400/50 bg-emerald-500/10 p-4 text-xs font-semibold text-emerald-700">
+													<div class="flex items-center gap-2"><CheckCircle2 class="h-5 w-5" /><span>Connected as <strong>{waStatus.connectedName || 'Study Hall'}</strong> ({waStatus.connectedPhone})</span></div>
+												</div>
+											{:else}
+												<div class="flex flex-wrap gap-2">
+													<input type="tel" bind:value={waPairPhone} placeholder="10-digit WhatsApp number" class="th-input min-w-[180px] flex-1 rounded-xl border px-3 py-2 font-mono text-xs" />
+													<button type="button" onclick={requestPairingCode} disabled={saving} class="th-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"><PhoneCall class="h-3.5 w-3.5" />8-Digit Code</button>
+													<button type="button" onclick={requestQrCode} disabled={saving} class="th-btn-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"><QrCode class="h-3.5 w-3.5" />QR Code</button>
+												</div>
+
+												{#if waStatus.pairingCode}
+													<div class="th-muted-box rounded-2xl border p-4 text-center">
+														<div class="text-[10px] font-bold uppercase" style="color: var(--th-muted);">Enter in WhatsApp → Linked Devices → Link with phone number</div>
+														<div class="mt-2 font-mono text-3xl font-bold tracking-[0.2em]" style="color: var(--th-accent);">{waStatus.pairingCode}</div>
+													</div>
+												{/if}
+												{#if waStatus.qrDataUrl}
+													<div class="th-muted-box rounded-2xl border p-4 text-center">
+														<div class="mb-2 text-[10px] font-bold uppercase" style="color: var(--th-muted);">Scan in WhatsApp → Linked Devices</div>
+														<img src={waStatus.qrDataUrl} alt="WhatsApp QR Code" class="mx-auto h-56 w-56 rounded-xl bg-white p-2" />
+													</div>
+												{/if}
+												{#if waStatus.lastError}
+													<div class="rounded-xl border border-amber-400/50 bg-amber-500/10 p-3 text-xs font-semibold text-amber-700">{waStatus.lastError}</div>
+												{/if}
+											{/if}
+
+											<div class="border-t pt-4 space-y-2" style="border-color: var(--th-border);">
+												<div class="text-xs font-bold">Send Test Barcode Pass</div>
+												<div class="flex gap-2">
+													<input type="tel" bind:value={testPhone} placeholder="10-digit recipient" class="th-input flex-1 rounded-xl border px-3 py-2 font-mono text-xs" />
+													<button type="button" onclick={sendTestAlert} disabled={saving} class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold">Send Test Pass</button>
+												</div>
+											</div>
 										</div>
 
-										{#if inviteSubTab === 'invite'}
-											<form onsubmit={createInviteSpa} class="mt-5 grid gap-3 md:grid-cols-2">
-												<select bind:value={invZoneFilter} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold">
-													{#each ZONES as z}<option value={z.id}>{z.label}</option>{/each}
-												</select>
-												<select bind:value={invSeatId} class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold">
-													{#each (invZoneFilter === 'all' ? SEATS : SEATS.filter((s) => s.zone === invZoneFilter)) as s}<option value={s.id}>{s.id} · {s.zoneLabel}</option>{/each}
-												</select>
-												<select bind:value={invShift} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold">
-													{#each activeShifts as sh}<option value={sh.id}>{sh.label}</option>{/each}
-												</select>
-												<div class="flex gap-2">
-													<select bind:value={invPlan} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
-														{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
-													</select>
-													<input type="date" bind:value={invStartDate} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold" />
-												</div>
-												<input type="text" bind:value={invName} placeholder="Prospective Student Name (optional)" class="th-input rounded-xl border px-3 py-2 text-xs" />
-												<input type="tel" bind:value={invPhone} placeholder="WhatsApp 10-digit mobile (optional)" class="th-input rounded-xl border px-3 py-2 font-mono text-xs" />
-												<div class="md:col-span-2 flex justify-end">
-													<button type="submit" class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold"><Send class="h-3.5 w-3.5" />Generate Sign-Up Link</button>
-												</div>
-											</form>
+										<div class="th-card rounded-3xl border p-5 space-y-2.5">
+											<div class="flex items-center gap-2 text-xs font-bold"><Server class="h-4 w-4" style="color: var(--th-accent);" />Connected Live Backend Server</div>
+											<div class="flex gap-2">
+												<input type="url" bind:value={apiBaseDraft} class="th-input flex-1 rounded-xl border px-3 py-2 font-mono text-xs" />
+												<button type="button" onclick={saveServerUrl} class="th-muted-box rounded-xl border px-3.5 py-2 text-xs font-bold">Switch</button>
+											</div>
+											<div class="text-[11px]" style="color: var(--th-muted);">Active: <span class="font-mono font-bold">{apiBase}</span></div>
+										</div>
+									</div>
 
-											{#if lastSpaInvite}
-												<div class="th-muted-box mt-4 flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between">
-													<div class="min-w-0">
-														<div class="text-[10px] font-bold uppercase" style="color: var(--th-accent);">Invite Ready · Desk {lastSpaInvite.seatId}</div>
-														<div class="truncate font-mono text-xs font-bold">{lastSpaInvite.url}</div>
-													</div>
-													<div class="flex shrink-0 gap-2">
-														<button type="button" onclick={() => copyUrlSpa('last', lastSpaInvite!.url)} class="th-card rounded-xl border px-3 py-2 text-xs font-bold">{copiedUrlKey === 'last' ? 'Copied' : 'Copy'}</button>
-														<a href={lastSpaInvite.waUrl} target="_blank" rel="noopener noreferrer" class="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white">Send WhatsApp</a>
-													</div>
-												</div>
-											{/if}
-
-											{#if invites.length > 0}
-												<div class="mt-5 overflow-x-auto rounded-2xl border" style="border-color: var(--th-border);">
-													<table class="w-full text-left text-xs">
-														<thead class="th-muted-box border-b text-[10px] font-bold uppercase" style="border-color: var(--th-border); color: var(--th-muted);">
-															<tr><th class="px-4 py-2">Token</th><th class="px-4 py-2">Desk</th><th class="px-4 py-2">Joinee</th><th class="px-4 py-2">Status</th><th class="px-4 py-2 text-right">Action</th></tr>
-														</thead>
-														<tbody class="divide-y" style="border-color: var(--th-border);">
-															{#each invites as inv}
-																<tr>
-																	<td class="px-4 py-2 font-mono font-bold">{inv.token}</td>
-																	<td class="px-4 py-2 font-mono font-bold" style="color: var(--th-accent);">{inv.seat_id}</td>
-																	<td class="px-4 py-2">{inv.invitee_name || 'Anyone'}</td>
-																	<td class="px-4 py-2 uppercase text-[10px] font-bold">{inv.status}</td>
-																	<td class="px-4 py-2 text-right">
-																		{#if inv.status === 'pending'}
-																			<button type="button" onclick={() => revokeInviteSpa(inv.token)} class="rounded-lg border border-rose-300/60 bg-rose-500/10 px-2 py-1 text-[10px] font-bold text-rose-700">Revoke</button>
-																		{/if}
-																	</td>
-																</tr>
-															{/each}
-														</tbody>
-													</table>
-												</div>
-											{/if}
-										{:else}
-											<form onsubmit={addOngoingSpa} class="mt-5 grid gap-3 md:grid-cols-2">
-												<input type="text" required bind:value={oldName} placeholder="Member Full Name *" class="th-input rounded-xl border px-3 py-2 text-xs" />
-												<input type="tel" required bind:value={oldPhone} placeholder="10-digit WhatsApp mobile *" class="th-input rounded-xl border px-3 py-2 font-mono text-xs" />
-												<select bind:value={oldSeatId} class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold">
-													{#each SEATS as s}<option value={s.id}>{s.id} · {s.zoneLabel}</option>{/each}
+									<div class="space-y-6 lg:col-span-6">
+										<div class="th-card rounded-3xl border p-6 space-y-4">
+											<div class="flex items-center gap-2"><Settings class="h-5 w-5" style="color: var(--th-accent);" /><h2 class="font-serif text-xl font-bold">WhatsApp &amp; SMS Gateways</h2></div>
+											<label class="block">
+												<span class="mb-1 block text-xs font-bold">WhatsApp Provider</span>
+												<select bind:value={settings.whatsapp_provider} class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold">
+													<option value="baileys">Baileys Direct Link (Free · QR / 8-Digit Code)</option>
+													<option value="cloud_api">Meta WhatsApp Cloud API</option>
+													<option value="twilio">Twilio WhatsApp</option>
+													<option value="demo">Outbox Simulation Only</option>
 												</select>
-												<div class="flex gap-2">
-													<select bind:value={oldShift} onchange={() => (oldAmount = String(calculatePrice(oldShift, oldPlan, resolveShifts(site.ratesJson))))} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
-														{#each activeShifts as sh}<option value={sh.id}>{sh.label}</option>{/each}
-													</select>
-													<select bind:value={oldPlan} onchange={() => { const d = oldPlan === 'daily' ? 1 : oldPlan === 'weekly' ? 7 : 30; oldEndDate = addDaysIso(oldStartDate, d); oldAmount = String(calculatePrice(oldShift, oldPlan, resolveShifts(site.ratesJson))); }} class="th-input flex-1 rounded-xl border px-3 py-2 text-xs font-semibold">
-														{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
-													</select>
+											</label>
+											{#if settings.whatsapp_provider === 'cloud_api'}
+												<input type="password" bind:value={settings.whatsapp_cloud_token} placeholder="Meta Permanent Access Token" class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs" />
+												<input type="text" bind:value={settings.whatsapp_cloud_phone_id} placeholder="Meta Phone Number ID" class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs" />
+											{/if}
+											<label class="block">
+												<span class="mb-1 block text-xs font-bold">SMS Alert Gateway</span>
+												<select bind:value={settings.sms_provider} class="th-input w-full rounded-xl border px-3 py-2 text-xs font-semibold">
+													<option value="demo">Outbox Simulation Mode (Free)</option>
+													<option value="fast2sms">Fast2SMS (India)</option>
+													<option value="twilio">Twilio SMS</option>
+													<option value="msg91">MSG91 Flow API</option>
+													<option value="webhook">Custom HTTP Webhook</option>
+												</select>
+											</label>
+											{#if settings.sms_provider === 'fast2sms'}
+												<input type="password" bind:value={settings.fast2sms_api_key} placeholder="Fast2SMS API Key" class="th-input w-full rounded-xl border px-3 py-2 font-mono text-xs" />
+											{:else if settings.sms_provider === 'twilio' || settings.whatsapp_provider === 'twilio'}
+												<div class="grid gap-2 sm:grid-cols-2">
+													<input type="text" bind:value={settings.twilio_sid} placeholder="Twilio Account SID" class="th-input rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
+													<input type="password" bind:value={settings.twilio_token} placeholder="Twilio Auth Token" class="th-input rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
+													<input type="text" bind:value={settings.twilio_sms_from} placeholder="SMS From" class="th-input rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
+													<input type="text" bind:value={settings.twilio_whatsapp_from} placeholder="whatsapp:+14155238886" class="th-input rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
 												</div>
-												<label class="block text-[11px] font-bold">Start Date (past allowed)<input type="date" required bind:value={oldStartDate} onchange={() => { const d = oldPlan === 'daily' ? 1 : oldPlan === 'weekly' ? 7 : 30; if (oldStartDate) oldEndDate = addDaysIso(oldStartDate, d); }} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
-												<label class="block text-[11px] font-bold">Valid Until<input type="date" required bind:value={oldEndDate} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
-												<input type="number" min="0" bind:value={oldAmount} placeholder="Amount Paid ₹" class="th-input rounded-xl border px-3 py-2 font-mono text-xs font-bold" />
-												<input type="text" bind:value={oldNotes} placeholder="Notes" class="th-input rounded-xl border px-3 py-2 text-xs" />
-												<div class="md:col-span-2 flex justify-end">
-													<button type="submit" class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-xs font-bold"><UserPlus class="h-3.5 w-3.5" />Save Ongoing Member</button>
+											{:else if settings.sms_provider === 'msg91'}
+												<div class="grid gap-2 sm:grid-cols-2">
+													<input type="password" bind:value={settings.msg91_auth_key} placeholder="MSG91 Auth Key" class="th-input rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
+													<input type="text" bind:value={settings.msg91_template_id} placeholder="Template ID" class="th-input rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
 												</div>
-											</form>
-										{/if}
+											{:else if settings.sms_provider === 'webhook'}
+												<input type="url" bind:value={settings.sms_webhook_url} placeholder="https://your-sms-gateway.example/send" class="th-input w-full rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
+												<input type="password" bind:value={settings.sms_webhook_secret} placeholder="Optional x-webhook-secret" class="th-input w-full rounded-lg border px-2.5 py-1.5 font-mono text-xs" />
+											{/if}
+											<button type="button" disabled={saving} onclick={saveAllSettings} class="th-btn-primary w-full rounded-2xl px-4 py-3 text-sm font-bold">{saving ? 'Saving...' : 'Save Messaging Settings'}</button>
+										</div>
+										<LocalAiGuide role="admin" />
 									</div>
 								</div>
-							{:else if adminTab === 'bookings'}
-								<div class="th-card mb-4 space-y-4 rounded-3xl border p-4">
-									<div class="flex flex-wrap gap-2">
-										<input type="text" bind:value={scanCode} placeholder="Scan barcode / paste QR JSON / enter SSH-..." class="th-input min-w-[200px] flex-1 rounded-xl border px-3 py-2 font-mono text-xs" />
-										<button type="button" onclick={() => checkInBooking()} class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold">Check In</button>
-										<input type="search" bind:value={searchBooking} placeholder="Filter name/seat..." class="th-input rounded-xl border px-3 py-2 text-xs" />
+
+							{:else if activeTab === 'invites'}
+								<InvitesPanel {shifts} onCreated={loadDashboard} />
+
+							{:else if activeTab === 'bookings'}
+								<div class="space-y-5" in:fly={{ y: 8, duration: 220 }}>
+									<div class="th-card space-y-4 rounded-3xl border p-4 sm:p-5">
+										<div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+											<form onsubmit={(e) => { e.preventDefault(); handleCheckin(); }} class="flex flex-1 flex-wrap gap-2">
+												<input type="text" bind:value={scanCode} placeholder="Scan barcode / paste QR JSON / enter SSH-..." class="th-input min-w-[200px] flex-1 rounded-xl border px-3.5 py-2.5 font-mono text-xs" />
+												<button type="submit" disabled={checkingIn} class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold">{checkingIn ? '...' : 'Check In'}</button>
+											</form>
+											<div class="flex flex-wrap gap-2">
+												<button type="button" onclick={() => (bookingFilter = 'all')} class="rounded-xl border px-3 py-2 text-xs font-bold {bookingFilter === 'all' ? 'th-btn-primary' : 'th-muted-box'}">All ({bookings.length})</button>
+												<button type="button" onclick={() => (bookingFilter = 'dues')} class="rounded-xl border px-3 py-2 text-xs font-bold {bookingFilter === 'dues' ? 'bg-rose-600 text-white' : 'th-muted-box'}">Pending Dues ({stats.pendingDuesCount})</button>
+												<input type="search" bind:value={searchBooking} placeholder="Filter..." class="th-input rounded-xl border px-3 py-2 text-xs" />
+												<button type="button" onclick={clearDemoBookings} class="th-muted-box inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold"><Trash2 class="h-3.5 w-3.5" />Clear Samples</button>
+											</div>
+										</div>
+										<CameraScanner oncode={handleCheckin} busy={checkingIn} />
 									</div>
-									<CameraScanner oncode={checkInBooking} />
+
+									{#if transferTarget}
+										<div class="th-card flex flex-wrap items-center gap-3 rounded-2xl border p-4" style="border-color: var(--th-accent);">
+											<ArrowRightLeft class="h-4 w-4" style="color: var(--th-accent);" />
+											<span class="text-xs font-bold">Transfer {transferTarget.code} ({transferTarget.oldSeat}) to:</span>
+											<select bind:value={transferTarget.newSeat} class="th-input rounded-xl border px-3 py-1.5 font-mono text-xs font-bold">
+												{#each SEATS.filter((s) => s.id !== transferTarget!.oldSeat) as s}<option value={s.id}>{s.id} · {s.zoneLabel}</option>{/each}
+											</select>
+											<button type="button" onclick={confirmTransfer} class="th-btn-primary rounded-xl px-4 py-1.5 text-xs font-bold">Confirm Transfer</button>
+											<button type="button" onclick={() => (transferTarget = null)} class="text-xs underline">Cancel</button>
+										</div>
+									{/if}
+
+									{#if renewTarget}
+										<div class="th-card flex flex-wrap items-center gap-3 rounded-2xl border p-4" style="border-color: var(--th-accent);">
+											<span class="text-xs font-bold">Renew {renewTarget.code}:</span>
+											<select bind:value={renewTarget.planType} class="th-input rounded-xl border px-3 py-1.5 text-xs font-bold">
+												{#each PLANS as pl}<option value={pl.id}>{pl.label}</option>{/each}
+											</select>
+											<button type="button" onclick={confirmAdminRenew} class="th-btn-primary rounded-xl px-4 py-1.5 text-xs font-bold">Confirm Renew</button>
+											<button type="button" onclick={() => (renewTarget = null)} class="text-xs underline">Cancel</button>
+										</div>
+									{/if}
+
+									{#if paymentEdit}
+										<div class="th-card flex flex-wrap items-center gap-3 rounded-2xl border p-4" style="border-color: var(--th-accent);">
+											<span class="text-xs font-bold">Payment for {paymentEdit.code}:</span>
+											<select bind:value={paymentEdit.status} class="th-input rounded-xl border px-2.5 py-1.5 text-xs font-bold">
+												<option value="paid">Paid</option><option value="pending">Pending</option><option value="partial">Partial</option>
+											</select>
+											<select bind:value={paymentEdit.mode} class="th-input rounded-xl border px-2.5 py-1.5 text-xs font-bold">
+												<option value="cash">Cash</option><option value="upi">UPI</option><option value="online">Online</option><option value="other">Other</option>
+											</select>
+											<input type="text" bind:value={paymentEdit.receipt} placeholder="Receipt #" class="th-input rounded-xl border px-2.5 py-1.5 text-xs" />
+											<button type="button" onclick={savePaymentEdit} class="th-btn-primary rounded-xl px-4 py-1.5 text-xs font-bold">Save</button>
+											<button type="button" onclick={() => (paymentEdit = null)} class="text-xs underline">Cancel</button>
+										</div>
+									{/if}
+
+									<div class="th-card overflow-x-auto rounded-3xl border">
+										<table class="w-full text-left text-xs">
+											<thead class="th-muted-box border-b text-[11px] font-bold uppercase" style="color: var(--th-muted);">
+												<tr><th class="px-4 py-3">Pass ID</th><th class="px-4 py-3">Desk</th><th class="px-4 py-3">Member</th><th class="px-4 py-3">Dates</th><th class="px-4 py-3">Payment</th><th class="px-4 py-3">Status</th><th class="px-4 py-3 text-right">Actions</th></tr>
+											</thead>
+											<tbody class="divide-y" style="border-color: var(--th-border);">
+												{#each filteredBookings as b}
+													<tr>
+														<td class="px-4 py-3 font-mono font-bold"><a href={`/api/pass/${b.booking_code}`} class="underline">{b.booking_code}</a></td>
+														<td class="px-4 py-3 font-mono font-bold" style="color: var(--th-accent);">{b.seat_id}</td>
+														<td class="px-4 py-3"><div class="font-bold">{b.member_name}</div><div class="font-mono text-[10px]" style="color: var(--th-muted);">{formatDisplayPhone(b.member_phone)}</div></td>
+														<td class="px-4 py-3 font-mono text-[11px]">{b.start_date} → {b.end_date}<div class="opacity-70">₹{b.amount_inr} · {b.shift}</div></td>
+														<td class="px-4 py-3">
+															<button type="button" onclick={() => quickTogglePayment(b)} class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase {b.payment_status === 'paid' ? 'bg-emerald-500/15 text-emerald-700' : b.payment_status === 'partial' ? 'bg-amber-500/15 text-amber-700' : 'bg-rose-500/15 text-rose-700'}">{b.payment_status || 'paid'} · {b.payment_mode || 'cash'}</button>
+															<button type="button" onclick={() => (paymentEdit = { code: b.booking_code, status: b.payment_status || 'paid', mode: b.payment_mode || 'cash', receipt: b.receipt_no || '' })} class="ml-1 text-[10px] underline opacity-70">edit</button>
+														</td>
+														<td class="px-4 py-3"><span class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase {b.status === 'checked_in' ? 'bg-emerald-500/15 text-emerald-700' : b.status === 'cancelled' ? 'bg-rose-500/15 text-rose-700' : 'bg-amber-500/15 text-amber-700'}">{b.status.replace('_', ' ')}</span></td>
+														<td class="px-4 py-3 text-right">
+															<div class="inline-flex flex-wrap justify-end gap-1">
+																{#if b.status === 'confirmed'}<button type="button" onclick={() => handleCheckin(b.booking_code)} class="rounded-lg bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white">Check In</button>{/if}
+																{#if b.status !== 'cancelled'}
+																	<button type="button" onclick={() => (transferTarget = { code: b.booking_code, oldSeat: b.seat_id, newSeat: SEATS.find((s) => s.id !== b.seat_id)?.id || 'S-001' })} class="th-muted-box rounded-lg border px-2 py-1 text-[10px] font-bold">Transfer</button>
+																	<button type="button" onclick={() => (renewTarget = { code: b.booking_code, planType: 'monthly' })} class="th-muted-box rounded-lg border px-2 py-1 text-[10px] font-bold">Renew</button>
+																{/if}
+																<button type="button" onclick={() => resendPass(b.booking_code)} class="th-muted-box rounded-lg border px-2 py-1 text-[10px] font-bold">Resend</button>
+																{#if b.status !== 'cancelled'}<button type="button" onclick={() => cancelBooking(b.booking_code)} class="rounded-lg border px-2 py-1 text-[10px] font-bold {confirmingCancelCode === b.booking_code ? 'bg-rose-600 text-white' : 'border-rose-400/50 bg-rose-500/10 text-rose-600'}">{confirmingCancelCode === b.booking_code ? 'Confirm?' : 'Cancel'}</button>{/if}
+															</div>
+														</td>
+													</tr>
+												{/each}
+											</tbody>
+										</table>
+									</div>
 								</div>
+
+							{:else if activeTab === 'members'}
+								<MembersPanel onToast={showToast} onError={(m) => (actionError = m)} />
+							{:else if activeTab === 'logbook'}
+								<LogbookPanel />
+							{:else if activeTab === 'broadcast'}
+								<OpsPanel mode="broadcast" onToast={showToast} onError={(m) => (actionError = m)} onRefresh={loadDashboard} />
+							{:else if activeTab === 'rates'}
+								<RatesPanel {shifts} {saving} onSave={saveRates} />
+							{:else if activeTab === 'website'}
+								<WebsitePanel bind:settings {themeProfiles} {saving} onSave={saveAllSettings} />
+							{:else if activeTab === 'alerts'}
+								<ExpiryPanel {expiringBookings} sending={sendingExpiry} onSendNow={sendExpiryAlertsNow} />
+							{:else if activeTab === 'system'}
+								<OpsPanel mode="system" onToast={showToast} onError={(m) => (actionError = m)} onRefresh={loadDashboard} />
+							{:else}
 								<div class="th-card overflow-x-auto rounded-3xl border">
 									<table class="w-full text-left text-xs">
 										<thead class="th-muted-box border-b text-[11px] font-bold uppercase" style="color: var(--th-muted);">
-											<tr><th class="px-4 py-3">Pass</th><th class="px-4 py-3">Desk</th><th class="px-4 py-3">Member</th><th class="px-4 py-3">Status</th><th class="px-4 py-3 text-right">Actions</th></tr>
+											<tr><th class="px-4 py-3">Time</th><th class="px-4 py-3">Channel</th><th class="px-4 py-3">Recipient</th><th class="px-4 py-3">Summary</th><th class="px-4 py-3">Status</th></tr>
 										</thead>
 										<tbody class="divide-y" style="border-color: var(--th-border);">
-											{#each filteredBookings as b}
+											{#each logs as log}
 												<tr>
-													<td class="px-4 py-3 font-mono font-bold">{b.booking_code}</td>
-													<td class="px-4 py-3 font-mono font-bold" style="color: var(--th-accent);">{b.seat_id}</td>
-													<td class="px-4 py-3"><div class="font-bold">{b.member_name}</div><div class="font-mono text-[11px]" style="color: var(--th-muted);">{formatDisplayPhone(b.member_phone)}</div></td>
-													<td class="px-4 py-3"><span class="rounded-full bg-black/8 px-2.5 py-0.5 text-[10px] font-bold uppercase">{b.status}</span></td>
-													<td class="px-4 py-3 text-right">
-														{#if b.status === 'confirmed'}<button type="button" onclick={() => checkInBooking(b.booking_code)} class="mr-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white">Check In</button>{/if}
-														{#if b.status !== 'cancelled'}<button type="button" onclick={() => cancelBooking(b.booking_code)} class="rounded-lg px-2.5 py-1 text-[11px] font-bold {confirmingCancelCode === b.booking_code ? 'bg-rose-600 text-white' : 'bg-rose-500/15 text-rose-700'}">{confirmingCancelCode === b.booking_code ? 'Confirm cancel?' : 'Cancel'}</button>{/if}
-													</td>
+													<td class="px-4 py-2 font-mono text-[10px]" style="color: var(--th-muted);">{log.created_at}</td>
+													<td class="px-4 py-2 font-bold uppercase">{log.channel}</td>
+													<td class="px-4 py-2 font-mono text-[11px]">{log.recipient}</td>
+													<td class="px-4 py-2">{log.summary}</td>
+													<td class="px-4 py-2"><span class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase {log.status === 'sent' ? 'bg-emerald-500/15 text-emerald-700' : log.status === 'failed' ? 'bg-rose-500/15 text-rose-700' : 'bg-amber-500/15 text-amber-700'}">{log.status} ({log.provider})</span></td>
 												</tr>
 											{/each}
 										</tbody>
 									</table>
 								</div>
-							{:else if adminTab === 'members'}
-								<div class="space-y-4">
-									<div class="th-card flex flex-wrap items-center justify-between gap-3 rounded-3xl border p-4">
-										<div class="relative flex-1 min-w-[200px]">
-											<Search class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-50" />
-											<input type="search" bind:value={memberQuery} placeholder="Search registered members..." class="th-input w-full rounded-xl border py-2 pr-3 pl-9 text-xs" />
-										</div>
-										<button type="button" onclick={() => (showAddMember = !showAddMember)} class="th-btn-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold">
-											<UserPlus class="h-3.5 w-3.5" />
-											<span>{showAddMember ? 'Close' : 'Register / Sign Up Member'}</span>
-										</button>
-									</div>
-
-									{#if showAddMember}
-										<form onsubmit={createMemberByAdmin} class="th-card grid gap-3 rounded-3xl border p-5 sm:grid-cols-3" transition:slide>
-											<input type="text" required bind:value={mName} placeholder="Full Name *" class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<input type="tel" required bind:value={mPhone} placeholder="10-digit WhatsApp *" class="th-input rounded-xl border px-3 py-2 font-mono text-xs" />
-											<input type="email" bind:value={mEmail} placeholder="Email" class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<input type="text" bind:value={mPw} placeholder="Password (optional)" class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<input type="text" bind:value={mNotes} placeholder="Locker / Admin notes" class="th-input rounded-xl border px-3 py-2 text-xs sm:col-span-2" />
-											<div class="sm:col-span-3 flex justify-end"><button type="submit" class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold">Create Member</button></div>
-										</form>
-									{/if}
-
-									{#if editingPhone}
-										<form onsubmit={saveMemberEdit} class="th-card grid gap-3 rounded-3xl border p-5 sm:grid-cols-3" transition:slide>
-											<input type="text" required bind:value={editMName} class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<input type="email" bind:value={editMEmail} placeholder="Email" class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<input type="text" bind:value={editMNotes} placeholder="Notes" class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<div class="sm:col-span-3 flex justify-end gap-2">
-												<button type="button" onclick={() => (editingPhone = null)} class="th-muted-box rounded-xl border px-3 py-2 text-xs">Cancel</button>
-												<button type="submit" class="th-btn-primary rounded-xl px-4 py-2 text-xs font-bold">Save Details</button>
-											</div>
-										</form>
-									{/if}
-
-									<div class="th-card overflow-x-auto rounded-3xl border">
-										<table class="w-full text-left text-xs">
-											<thead class="th-muted-box border-b text-[11px] font-bold uppercase" style="color: var(--th-muted);">
-												<tr><th class="px-4 py-3">Member</th><th class="px-4 py-3">Phone &amp; Notes</th><th class="px-4 py-3">Active Desk</th><th class="px-4 py-3">Spend</th><th class="px-4 py-3 text-right">Edit</th></tr>
-											</thead>
-											<tbody class="divide-y" style="border-color: var(--th-border);">
-												{#each membersList as m}
-													<tr>
-														<td class="px-4 py-3 font-bold">{m.name}</td>
-														<td class="px-4 py-3"><div class="font-mono">{formatDisplayPhone(m.phone)}</div>{#if m.notes}<div class="text-[11px] italic" style="color: var(--th-accent);">{m.notes}</div>{/if}</td>
-														<td class="px-4 py-3 font-mono">{m.activeSeat ?? '—'}</td>
-														<td class="px-4 py-3 font-mono">₹{m.totalSpent} ({m.bookingCount})</td>
-														<td class="px-4 py-3 text-right"><button type="button" onclick={() => { editingPhone = m.phone; editMName = m.name; editMEmail = m.email || ''; editMNotes = m.notes || ''; }} class="th-muted-box inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold"><Edit3 class="h-3 w-3" />Edit</button></td>
-													</tr>
-												{/each}
-											</tbody>
-										</table>
-									</div>
-								</div>
-							{:else if adminTab === 'logbook'}
-								<div class="space-y-4">
-									<div class="th-card flex flex-wrap items-center justify-between gap-2 rounded-3xl border p-4">
-										<div class="flex flex-wrap gap-2">
-											<input type="search" bind:value={logbookQ} placeholder="Search logbook..." class="th-input rounded-xl border px-3 py-2 text-xs" />
-											<select bind:value={logbookStatus} class="th-input rounded-xl border px-3 py-2 text-xs font-semibold">
-												<option value="all">All</option><option value="confirmed">Confirmed</option><option value="checked_in">Checked In</option><option value="cancelled">Cancelled</option>
-											</select>
-										</div>
-										<button type="button" onclick={downloadLogbookCsv} class="th-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"><Download class="h-3.5 w-3.5" />Export CSV</button>
-									</div>
-									<div class="th-card overflow-x-auto rounded-3xl border">
-										<table class="w-full text-left text-xs">
-											<thead class="th-muted-box border-b text-[11px] font-bold uppercase" style="color: var(--th-muted);">
-												<tr><th class="px-4 py-3">Pass</th><th class="px-4 py-3">Member</th><th class="px-4 py-3">Desk</th><th class="px-4 py-3">Validity</th><th class="px-4 py-3">Checked In</th><th class="px-4 py-3">Status</th></tr>
-											</thead>
-											<tbody class="divide-y" style="border-color: var(--th-border);">
-												{#each logbookEntries as e}
-													<tr>
-														<td class="px-4 py-3 font-mono font-bold">{e.booking_code}</td>
-														<td class="px-4 py-3"><div class="font-bold">{e.member_name}</div><div class="font-mono text-[11px]" style="color: var(--th-muted);">{formatDisplayPhone(e.member_phone)}</div></td>
-														<td class="px-4 py-3 font-mono font-bold" style="color: var(--th-accent);">{e.seat_id}</td>
-														<td class="px-4 py-3 font-mono text-[11px]">{e.start_date} → {e.end_date} (₹{e.amount_inr})</td>
-														<td class="px-4 py-3 font-mono text-[11px]">{e.checked_in_at ?? '—'}</td>
-														<td class="px-4 py-3 uppercase text-[10px] font-bold">{e.status}</td>
-													</tr>
-												{/each}
-											</tbody>
-										</table>
-									</div>
-								</div>
-							{:else if adminTab === 'rates'}
-								<form onsubmit={saveRatesFromAdmin} class="th-card space-y-4 rounded-3xl border p-6">
-									<div class="flex items-center justify-between">
-										<h2 class="font-serif text-xl font-bold">Desk Pass Rates (₹ INR)</h2>
-										<button type="button" onclick={() => (rateDraft = buildRateDraft(SHIFTS))} class="th-muted-box inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold"><RotateCcw class="h-3.5 w-3.5" />Reset</button>
-									</div>
-									<div class="grid gap-3 md:grid-cols-2">
-										{#each SHIFTS as s}
-											<div class="th-muted-box rounded-2xl border p-4">
-												<div class="text-sm font-bold">{s.label}</div>
-												<div class="mt-2 grid grid-cols-3 gap-2">
-													<label class="block text-[10px] font-bold">Daily <input type="number" min="10" bind:value={rateDraft[s.id].dailyInr} class="th-input mt-1 w-full rounded-lg border px-2 py-1.5 font-mono text-xs" /></label>
-													<label class="block text-[10px] font-bold">Weekly <input type="number" min="10" bind:value={rateDraft[s.id].weeklyInr} class="th-input mt-1 w-full rounded-lg border px-2 py-1.5 font-mono text-xs" /></label>
-													<label class="block text-[10px] font-bold">Monthly <input type="number" min="10" bind:value={rateDraft[s.id].monthlyInr} class="th-input mt-1 w-full rounded-lg border px-2 py-1.5 font-mono text-xs" /></label>
-												</div>
-											</div>
-										{/each}
-									</div>
-									<button type="submit" class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold"><Save class="h-4 w-4" />Save Live Rates</button>
-								</form>
-							{:else if adminTab === 'website'}
-								<div class="space-y-5">
-									<div class="th-card rounded-3xl border p-6">
-										<h2 class="font-serif text-xl font-bold">Color Profile Theme</h2>
-										<div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-											{#each THEME_PROFILES as tp}
-												{@const active = site.colorProfile === tp.id}
-												<button type="button" onclick={() => persistSite({ ...site, colorProfile: tp.id })} class="th-muted-box rounded-2xl border p-4 text-left {active ? 'ring-2' : ''}" style={active ? 'border-color: var(--th-accent); --tw-ring-color: var(--th-accent);' : ''}>
-													<div class="flex items-center justify-between">
-														<div class="flex gap-1.5">{#each tp.swatches as sw}<span class="h-5 w-5 rounded-full border border-black/15" style="background-color: {sw};"></span>{/each}</div>
-														{#if active}<Check class="h-4 w-4" style="color: var(--th-accent);" />{/if}
-													</div>
-													<div class="mt-2 text-sm font-bold">{tp.label}</div>
-													<div class="mt-0.5 text-[11px]" style="color: var(--th-muted);">{tp.description}</div>
-												</button>
-											{/each}
-										</div>
-									</div>
-
-									<div class="th-card space-y-4 rounded-3xl border p-6">
-										<div class="flex items-center gap-2"><Globe class="h-5 w-5" style="color: var(--th-accent);" /><h2 class="font-serif text-xl font-bold">Website Controls</h2></div>
-										<div class="grid gap-3 sm:grid-cols-2">
-											<label class="block text-xs font-bold">Hall Name <input type="text" bind:value={site.hallName} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
-											<label class="block text-xs font-bold">Tagline <input type="text" bind:value={site.hallTagline} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
-											<label class="block text-xs font-bold sm:col-span-2">Footer Address <input type="text" bind:value={site.hallAddress} class="th-input mt-1 w-full rounded-xl border px-3 py-2 text-xs" /></label>
-											<label class="th-muted-box flex items-center justify-between rounded-xl border p-3 text-xs font-bold"><span>Show Announcement Banner</span><input type="checkbox" bind:checked={site.bannerEnabled} class="h-4 w-4" /></label>
-											<label class="th-muted-box flex items-center justify-between rounded-xl border p-3 text-xs font-bold"><span>Pause Online Bookings</span><input type="checkbox" bind:checked={site.bookingsPaused} class="h-4 w-4" /></label>
-											<input type="text" bind:value={site.bannerText} placeholder="Announcement banner text..." class="th-input rounded-xl border px-3 py-2 text-xs sm:col-span-2" />
-										</div>
-										<button type="button" onclick={() => { persistSite({ ...site }); showToast('Website controls saved.'); }} class="th-btn-primary inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold"><Save class="h-4 w-4" />Save Controls</button>
-									</div>
-								</div>
-							{:else if adminTab === 'alerts'}
-								<div class="space-y-4">
-									<div class="th-card flex flex-wrap items-center justify-between gap-3 rounded-3xl border p-5">
-										<div><h2 class="font-serif text-xl font-bold">Pass Time Expiry Alerts</h2><p class="text-xs" style="color: var(--th-muted);">Dispatch WhatsApp &amp; SMS reminders for passes ending soon.</p></div>
-										<button type="button" onclick={runExpiryAlertsNow} class="th-btn-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold"><Send class="h-4 w-4" />Run Expiry Alerts Now</button>
-									</div>
-									<div class="th-card overflow-x-auto rounded-3xl border">
-										<table class="w-full text-left text-xs">
-											<thead class="th-muted-box border-b text-[11px] font-bold uppercase" style="color: var(--th-muted);"><tr><th class="px-4 py-3">Pass</th><th class="px-4 py-3">Desk</th><th class="px-4 py-3">Member</th><th class="px-4 py-3">End Date</th><th class="px-4 py-3">Alert</th></tr></thead>
-											<tbody class="divide-y" style="border-color: var(--th-border);">
-												{#each expiringBookings as b}
-													<tr><td class="px-4 py-3 font-mono font-bold">{b.booking_code}</td><td class="px-4 py-3 font-mono" style="color: var(--th-accent);">{b.seat_id}</td><td class="px-4 py-3">{b.member_name}</td><td class="px-4 py-3 font-mono">{b.end_date}</td><td class="px-4 py-3 font-mono text-[11px]">{b.expiry_alert_sent_at ? `Sent (${b.expiry_alert_sent_at})` : 'Pending'}</td></tr>
-												{:else}
-													<tr><td colspan="5" class="px-4 py-6 text-center text-xs" style="color: var(--th-muted);">No passes expiring soon.</td></tr>
-												{/each}
-											</tbody>
-										</table>
-									</div>
-								</div>
-							{:else}
-								<div class="th-card space-y-2 rounded-3xl border p-4 text-xs">
-									{#each logs as log}
-										<div class="flex justify-between border-b pb-2" style="border-color: var(--th-border);">
-											<div><strong class="uppercase">{log.channel}</strong> → <span class="font-mono">{log.recipient}</span> · {log.summary}</div>
-											<span class="font-mono opacity-60">{log.time}</span>
-										</div>
-									{:else}
-										<p style="color: var(--th-muted);">No alerts sent yet.</p>
-									{/each}
-								</div>
 							{/if}
-								</div>
-							</div>
-						{/if}
+						</div>
 					</div>
 				{/if}
 			</div>
-		{/key}
+		{/if}
 	</main>
 
 	<footer class="th-card border-t py-6 text-xs" style="color: var(--th-muted);">
-		<div class="mx-auto flex max-w-[1440px] flex-col items-start justify-between gap-3 px-4 sm:flex-row sm:items-center sm:px-6 lg:px-8">
-			<div><strong style="color: var(--th-ink);">{site.hallName}</strong> · {site.hallAddress}</div>
-			<div class="flex gap-4 font-medium">
-				<button type="button" onclick={() => go('home')} class="hover:underline">Home</button>
-				{#if hasAdmin}
-					<button type="button" onclick={() => go('book')} class="hover:underline">Book a Seat</button>
-					<button type="button" onclick={() => go('user')} class="hover:underline">Sign Up / Login</button>
-				{/if}
-				<button type="button" onclick={() => go('admin')} class="opacity-60 hover:opacity-100 hover:underline">Owner</button>
+		<div class="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+			<div><strong style="color: var(--th-ink);">{hallName}</strong> · {hallAddress}</div>
+			<div class="flex items-center gap-4">
+				<span class="font-mono text-[10px] {serverOnline === 'online' ? 'text-emerald-600' : 'text-rose-600'}">● {serverOnline === 'online' ? 'Live Server Connected' : serverOnline}</span>
+				<button type="button" onclick={() => go('admin')} class="opacity-65 hover:opacity-100 hover:underline">Owner</button>
 			</div>
 		</div>
 	</footer>
 </div>
 
-{#if confirmedBooking}
-	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-		<div transition:scale={{ start: 0.96, duration: 200 }} class="th-card w-full max-w-xl rounded-3xl border p-6 shadow-2xl">
-			<div class="flex items-start justify-between">
-				<div class="flex items-center gap-3">
-					<CheckCircle2 class="h-8 w-8 text-emerald-600" />
-					<div>
-						<h3 class="font-serif text-xl font-bold">Desk {confirmedBooking.seat_id} Reserved!</h3>
-						<div class="mt-0.5 flex items-center gap-2 font-mono text-xs" style="color: var(--th-muted);">
-							<span>Pass: {confirmedBooking.booking_code}</span>
-							<button type="button" onclick={() => copyPassCode(confirmedBooking!.booking_code)} class="th-muted-box inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold">
-								{#if copiedCode}<Check class="h-3 w-3 text-emerald-600" />Copied{:else}<Copy class="h-3 w-3" />Copy{/if}
-							</button>
-						</div>
+{#if confirmedResult}
+	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">
+		<div transition:scale={{ start: 0.96, duration: 200 }} class="th-card max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border p-6 shadow-2xl">
+			<div class="flex items-start justify-between gap-4">
+				<div>
+					<h3 class="font-serif text-xl font-bold">Desk {confirmedResult.booking.seat_id} Confirmed!</h3>
+					<div class="mt-1 flex items-center gap-2 text-xs font-mono">
+						<span>{confirmedResult.booking.booking_code}</span>
+						<button type="button" onclick={() => copyPassCode(confirmedResult.booking.booking_code)} class="th-muted-box inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold">
+							{#if copiedCode}<Check class="h-3 w-3 text-emerald-600" />Copied{:else}<Copy class="h-3 w-3" />Copy{/if}
+						</button>
 					</div>
 				</div>
-				<button type="button" onclick={() => (confirmedBooking = null)} class="th-muted-box rounded-xl border px-3 py-1 text-xs font-bold">Close</button>
+				<button type="button" onclick={() => (confirmedResult = null)} class="th-muted-box rounded-xl border px-3 py-1.5 text-xs font-bold">Close</button>
 			</div>
-
-			<div class="th-muted-box mt-4 flex items-center gap-4 rounded-2xl border p-4">
-				{#if confirmedQrUrl}<img src={confirmedQrUrl} alt="Entry Pass QR" class="h-28 w-28 rounded-xl bg-white p-1" />{/if}
-				<div class="space-y-1 text-xs">
-					<div class="font-bold">{confirmedBooking.member_name}</div>
-					<div class="font-mono" style="color: var(--th-muted);">{formatDisplayPhone(confirmedBooking.member_phone)}</div>
-					<div>{confirmedBooking.zone_label}</div>
-					<div class="font-mono font-bold text-emerald-600">{confirmedBooking.start_date} → {confirmedBooking.end_date}</div>
+			<div class="mt-3 grid gap-2 sm:grid-cols-2 text-xs">
+				<div class="th-muted-box flex items-center justify-between rounded-xl border px-3 py-2">
+					<span class="flex items-center gap-1.5 font-semibold"><MessageSquare class="h-3.5 w-3.5 text-emerald-600" />WhatsApp Pass</span>
+					<strong class="uppercase">{confirmedResult.notifications.whatsappStatus}</strong>
+				</div>
+				<div class="th-muted-box flex items-center justify-between rounded-xl border px-3 py-2">
+					<span class="flex items-center gap-1.5 font-semibold"><Smartphone class="h-3.5 w-3.5" style="color: var(--th-accent);" />SMS Alert</span>
+					<strong class="uppercase">{confirmedResult.notifications.smsStatus}</strong>
 				</div>
 			</div>
-
-			<div class="th-muted-box mt-4 rounded-2xl border p-3.5 text-[11px]" style="color: var(--th-muted);">
-				<div class="flex items-center justify-between">
-					<span class="font-mono font-bold uppercase" style="color: var(--th-accent);">Where to Scan Your Pass</span>
-					<button type="button" onclick={() => { scanCode = confirmedBooking!.booking_code; confirmedBooking = null; adminTab = 'bookings'; go('admin'); }} class="font-bold underline" style="color: var(--th-ink);">Open Reception Scanner →</button>
-				</div>
-				<p class="mt-1">Show this QR/Pass ID at Reception (Admin Console → Check-In) to scan via phone camera and trigger WhatsApp &amp; SMS confirmation.</p>
-			</div>
-
+			<img src={apiUrl(`/api/pass/${confirmedResult.booking.booking_code}`, true)} alt="Entry Pass" class="mt-4 h-auto w-full rounded-xl border" />
 			<div class="mt-4 flex flex-wrap gap-2">
-				<a href={waLink(confirmedBooking)} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white">
-					<ExternalLink class="h-4 w-4" />
-					<span>Send Pass on WhatsApp</span>
-				</a>
-				<a href={`sms:${confirmedBooking.member_phone}?body=${encodeURIComponent(`${site.hallName}: Desk ${confirmedBooking.seat_id} confirmed. Pass ${confirmedBooking.booking_code}`)}`} class="th-muted-box inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-bold">
-					<Smartphone class="h-4 w-4" style="color: var(--th-accent);" />
-					<span>Send SMS Alert</span>
-				</a>
+				<a href={`/api/pass/${confirmedResult.booking.booking_code}`} download={`${confirmedResult.booking.booking_code}-pass.png`} class="th-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"><Download class="h-4 w-4" />Download PNG</a>
+				<a href={confirmedResult.notifications.waMeFallbackUrl} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"><ExternalLink class="h-4 w-4" />Open WhatsApp</a>
 			</div>
 		</div>
 	</div>

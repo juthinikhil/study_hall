@@ -1,6 +1,59 @@
+import type { RequestEvent } from '@sveltejs/kit';
+import { runWithAuthToken } from '#lib/server/auth';
 import { createDatabaseBackup, listBackups } from '#lib/server/backup';
 import { getSettingsMap } from '#lib/server/db';
 import { runExpirySweep } from '#lib/server/expiry';
+
+const ALLOWED_ORIGINS = new Set([
+	'https://juthinikhil.github.io',
+	'http://localhost:5173',
+	'http://127.0.0.1:5173',
+	'http://localhost:4173',
+	'http://127.0.0.1:4173'
+]);
+
+function applyCors(headers: Headers, origin: string | null) {
+	if (origin && ALLOWED_ORIGINS.has(origin)) {
+		headers.set('Access-Control-Allow-Origin', origin);
+		headers.set('Vary', 'Origin');
+		headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+		headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+		headers.set('Access-Control-Expose-Headers', 'Retry-After, Content-Disposition');
+	}
+}
+
+export async function handle({
+	event,
+	resolve
+}: {
+	event: RequestEvent;
+	resolve: (event: RequestEvent) => Promise<Response>;
+}): Promise<Response> {
+	const isApi = event.url.pathname.startsWith('/api/');
+	const origin = event.request.headers.get('origin');
+
+	if (isApi && event.request.method === 'OPTIONS') {
+		const headers = new Headers();
+		applyCors(headers, origin);
+		return new Response(null, { status: 204, headers });
+	}
+
+	let bearerToken: string | null = null;
+	const authHeader = event.request.headers.get('authorization');
+	if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+		bearerToken = authHeader.slice(7).trim() || null;
+	} else if (isApi && event.request.method === 'GET') {
+		const qToken = event.url.searchParams.get('auth')?.trim();
+		if (qToken) bearerToken = qToken;
+	}
+
+	const response = await runWithAuthToken(bearerToken, () => resolve(event));
+
+	if (isApi) {
+		applyCors(response.headers, origin);
+	}
+	return response;
+};
 
 const SWEEP_INTERVAL_MS = 30 * 60_000;
 const BOOT_SWEEP_DELAY_MS = 15_000;

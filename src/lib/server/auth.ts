@@ -1,9 +1,19 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import type { Cookies } from '@sveltejs/kit';
 import { db } from '#lib/server/db';
 
 const SESSION_COOKIE = 'study_hall_session';
 const SESSION_DAYS = 30;
+const authTokenStorage = new AsyncLocalStorage<string | null>();
+
+export function runWithAuthToken<T>(token: string | null, fn: () => T): T {
+	return authTokenStorage.run(token, fn);
+}
+
+export function getActiveAuthToken(): string | null {
+	return authTokenStorage.getStore() ?? null;
+}
 
 export interface AuthUser {
 	id: number;
@@ -48,15 +58,19 @@ export function createSession(userId: number, cookies: Cookies): string {
 }
 
 export function clearSession(cookies: Cookies): void {
-	const token = cookies.get(SESSION_COOKIE);
-	if (token) {
-		db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+	const cookieToken = cookies.get(SESSION_COOKIE);
+	const bearerToken = getActiveAuthToken();
+	if (cookieToken) {
+		db.prepare('DELETE FROM sessions WHERE token = ?').run(cookieToken);
 		cookies.delete(SESSION_COOKIE, { path: '/' });
+	}
+	if (bearerToken && bearerToken !== cookieToken) {
+		db.prepare('DELETE FROM sessions WHERE token = ?').run(bearerToken);
 	}
 }
 
 export function getUserFromCookies(cookies: Cookies): AuthUser | null {
-	const token = cookies.get(SESSION_COOKIE);
+	const token = cookies.get(SESSION_COOKIE) || getActiveAuthToken();
 	if (!token) return null;
 	const row = db
 		.prepare(
